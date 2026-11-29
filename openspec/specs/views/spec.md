@@ -1,17 +1,23 @@
 # views Specification
 
 ## Purpose
-The pages a reader sees: the home page's filters, fleet barcode and stacked area of reported power reduction, the fleet trends and the fitness-for-duty page, which share one state kept in the URL so every view is a permalink, the events explorer, and `/status`, which says what the ledger rests on.
+The pages a reader sees: the home page's filters, fleet barcode and stacked area of reported power reduction, the fleet trends and the fitness-for-duty page, which share one state kept in the URL so every view is a permalink, the events explorer, the findings' pages (as `findings` describes), and `/status`, which says what the ledger rests on.
 
 ## Requirements
 ### Requirement: Pages
-The site SHALL render the home page at `/`, `/trends`, `/scrams`, `/events`, one event at `/events/{number}`, `/ffd` and `/status`, each under a nav linking `downpower`, `trends`, `scrams`, `events`, `ffd` and `status` and declaring the site's icon, `/favicon.svg`; any other path SHALL render `Page not found.` (PRD-0002 T-013 T-015, PRD-0004 T-004 T-005, PRD-0005 T-008, PRD-0006 T-005, PRD-0007 T-006)
+The site SHALL render the home page at `/`, `/findings` and each finding's page (as `findings` describes), `/trends`, `/scrams`, `/events`, one event at `/events/{number}`, `/ffd` and `/status`; any other path SHALL render `Page not found.` (PRD-0002 T-013 T-015, PRD-0004 T-004 T-005, PRD-0005 T-008, PRD-0006 T-005, PRD-0007 T-006, PRD-0008 T-003)
 
 #### Scenario: Both pages render
 - **WHEN** `downpower serve` is up over the fixture raw store
 - **THEN** `/` carries the barcode's canvas and the stacked area
 - **AND** `/status` carries the heading `Status`
-- **AND** `/` links `/favicon.svg`, which the site serves
+
+### Requirement: The nav and the icon
+Every page SHALL sit under a nav linking `downpower`, `findings`, `trends`, `scrams`, `events`, `ffd` and `status`, in that order, and declare the site's icon, `/favicon.svg`. (PRD-0002 T-013 T-015, PRD-0004 T-004 T-005, PRD-0005 T-008, PRD-0006 T-005, PRD-0007 T-006, PRD-0008 T-003)
+
+#### Scenario: The icon
+- **WHEN** `downpower serve` is up over the fixture raw store
+- **THEN** `/` links `/favicon.svg`, which the site serves
 
 ### Requirement: URL state
 The home page's views SHALL share one state kept in the URL query: `from` and `to` (`YYYY-MM-DD`, running to the data's edge when absent), `layer` (`attributed`, the default, or `observed`), `families`, the slugs shown in color, comma-separated in stack order (all when absent), `events=1` for the barcode's markers and `table=1` for the charts' tables. A parameter at its default SHALL be left out, so the default state has an empty query. (PRD-0002 T-013, PRD-0004 T-006, PRD-0006 T-004, 09d28a3)
@@ -184,7 +190,7 @@ The state table SHALL list each state's operating unit-years, FFD and drug-relat
 - **THEN** its row reads 10.0 per 100 both before and after
 
 ### Requirement: Phone widths
-Under 640px every page SHALL fit the screen: the filter rows wrap, axis year labels thin to the five-year marks, and a label in an axis's last twentieth hangs left of its tick. (PRD-0005 T-007)
+Under 640px every page SHALL fit the screen: the nav and the filter rows wrap, axis year labels thin to the five-year marks, and a label in an axis's last twentieth hangs left of its tick. (PRD-0005 T-007, PRD-0008 T-003)
 
 #### Scenario: The last label
 - **WHEN** axis labels sit at 98% and 95% of the width

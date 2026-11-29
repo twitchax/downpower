@@ -113,6 +113,17 @@ Every subcommand SHALL use `DOWNPOWER_DATA_DIR` as its data dir, `./data` when i
 - **WHEN** `cargo xtask triggers` runs over a raw store whose units and facilities are all known
 - **THEN** `catalog/triggers.tsv` lists each scram event once
 
+### Requirement: xtask finding
+`cargo xtask finding <url> <slug>` SHALL write `findings/NNNN-<slug>.md`, numbered after the highest there, from a chart view's URL ending in `#<figure id>`: its view and figure, its query cut to the parameters the view reads in canonical order, a title from the slug, a `TODO` summary and note, `written` today and `through` the raw store's last status report. An unknown view or figure SHALL fail. (PRD-0008 T-004)
+
+#### Scenario: A trends URL
+- **WHEN** it runs on `http://127.0.0.1:3917/trends?families=forced,grid&from=1999-01-01#scram-rate scrams-fell` with three findings written
+- **THEN** it writes `0004-scrams-fell.md` titled `Scrams fell`, with `query = "?from=1999-01-01&families=grid,forced"` and `figure = "scram-rate"`
+
+#### Scenario: What the view doesn't read
+- **WHEN** the URL is `/scrams?from=2010-01-01&layer=observed#trigger-rate`
+- **THEN** the stub's query is `?from=2010-01-01`
+
 ### Requirement: xtask events
 `cargo xtask events` SHALL parse every stored Event Notification page and print the archive's counts (pages with events, empty pages by year, events repeated across pages, events by category and with no 10 CFR section, unused event numbers), the update markers' kinds and parse rates, and the events identified by kind, and SHALL fail when any page fails to parse or names a facility the catalogs lack, printing the first 20 of each. (PRD-0003 T-001 T-002 T-004)
 
