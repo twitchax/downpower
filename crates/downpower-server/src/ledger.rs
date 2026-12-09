@@ -18,12 +18,15 @@ use sha2::{Digest as _, Sha256};
 use surrealdb::types::{Bytes, SerdeWrapper};
 
 use downpower_core::barcode::{self, Barcode, Layer, Packer};
+use downpower_core::environment::Series as EnvironmentSeries;
 use downpower_core::ffd::Series as FfdSeries;
 use downpower_core::series::Monthly;
 use downpower_core::trends::Trends;
 use downpower_core::triggers::Series as ScramSeries;
 use downpower_ingest::cannabis::Laws;
 use downpower_ingest::chunks::{self, Chunk, Chunker, EventHashes, Hashes};
+use downpower_ingest::cooling::Cooling;
+use downpower_ingest::environment;
 use downpower_ingest::episodes;
 use downpower_ingest::events::{Archive, Event, EventSet};
 use downpower_ingest::facilities::{self, EventUnit, Identity};
@@ -207,7 +210,7 @@ impl Packers {
 /// When the definitions fail.
 pub async fn define(store: &Store) -> anyhow::Result<()> {
     store
-        .query("DEFINE TABLE IF NOT EXISTS ledger SCHEMALESS; DEFINE TABLE IF NOT EXISTS unit SCHEMALESS; DEFINE TABLE IF NOT EXISTS barcode SCHEMALESS; DEFINE TABLE IF NOT EXISTS lost SCHEMALESS; DEFINE TABLE IF NOT EXISTS chunks SCHEMALESS; DEFINE TABLE IF NOT EXISTS trends SCHEMALESS; DEFINE TABLE IF NOT EXISTS ffd SCHEMALESS; DEFINE TABLE IF NOT EXISTS scrams SCHEMALESS;")
+        .query("DEFINE TABLE IF NOT EXISTS ledger SCHEMALESS; DEFINE TABLE IF NOT EXISTS unit SCHEMALESS; DEFINE TABLE IF NOT EXISTS barcode SCHEMALESS; DEFINE TABLE IF NOT EXISTS lost SCHEMALESS; DEFINE TABLE IF NOT EXISTS chunks SCHEMALESS; DEFINE TABLE IF NOT EXISTS trends SCHEMALESS; DEFINE TABLE IF NOT EXISTS ffd SCHEMALESS; DEFINE TABLE IF NOT EXISTS scrams SCHEMALESS; DEFINE TABLE IF NOT EXISTS environment SCHEMALESS;")
         .await
         .and_then(surrealdb::IndexedResults::check)
         .context("defining the ledger tables")?;
@@ -431,6 +434,7 @@ async fn write(store: &Store, data_dir: &Path, unknowns: Unknowns, table: &str, 
         let triggers = Triggers::catalog()?;
         triggers.check(&set)?;
         let mut scrams = episodes::Collector::new(&set, &catalog.units, |event| triggers.tags(event));
+        let mut environment = environment::Collector::new(&catalog.units, &Cooling::catalog(&catalog.units)?)?;
         let mut sink = Sink {
             old: old_days,
             hashes: Hashes::default(),
@@ -446,6 +450,7 @@ async fn write(store: &Store, data_dir: &Path, unknowns: Unknowns, table: &str, 
             trends.push(&days)?;
             fitness.push(&days);
             scrams.push(&days);
+            environment.push(&days)?;
             chunker.push(days).into_iter().try_for_each(|chunk| sink.take(chunk))
         })?;
         chunker.finish().into_iter().try_for_each(|chunk| sink.take(chunk))?;
@@ -455,6 +460,7 @@ async fn write(store: &Store, data_dir: &Path, unknowns: Unknowns, table: &str, 
             trends: trends.finish(),
             ffd: fitness.finish(),
             scrams: scrams.finish(),
+            environment: environment.finish(),
         };
         anyhow::Ok((summary, set.archive, views, hashes, replaced, event_hashes, events_moved))
     });
@@ -497,13 +503,14 @@ async fn write(store: &Store, data_dir: &Path, unknowns: Unknowns, table: &str, 
     })
 }
 
-/// What a build stores beside its rows: per layer its barcode and monthly series, the fleet trends
-/// and the FFD series.
+/// What a build stores beside its rows: per layer its barcode and monthly series, the fleet trends,
+/// the FFD series, the scram series and the environment series.
 struct Views {
     layers: Vec<(Layer, Option<Packed>, Monthly)>,
     trends: Trends,
     ffd: FfdSeries,
     scrams: ScramSeries,
+    environment: EnvironmentSeries,
 }
 
 /// Stores a build's barcodes, monthly series, trends and chunk hashes under its table's name, so
@@ -530,6 +537,13 @@ async fn store_views(store: &Store, table: &str, views: Views, hashes: &Hashes) 
         .await
         .and_then(surrealdb::IndexedResults::check)
         .context("storing the scram series")?;
+    store
+        .query("UPSERT environment:[$table] CONTENT $environment RETURN NONE")
+        .bind(("table", table.to_owned()))
+        .bind(("environment", SerdeWrapper(views.environment)))
+        .await
+        .and_then(surrealdb::IndexedResults::check)
+        .context("storing the environment series")?;
     for (layer, packed, monthly) in views.layers {
         if let Some(packed) = packed {
             store
@@ -755,7 +769,7 @@ async fn drop_tables(store: &Store, units: &Units, keep: Option<&str>) -> anyhow
                 .with_context(|| format!("clearing {table}"))?;
         }
         store
-            .query("DELETE barcode:[$table, NONE]..=[$table, ..] RETURN NONE; DELETE lost:[$table, NONE]..=[$table, ..] RETURN NONE; DELETE trends:[$table] RETURN NONE; DELETE ffd:[$table] RETURN NONE; DELETE scrams:[$table] RETURN NONE; DELETE chunks:[$table] RETURN NONE;")
+            .query("DELETE barcode:[$table, NONE]..=[$table, ..] RETURN NONE; DELETE lost:[$table, NONE]..=[$table, ..] RETURN NONE; DELETE trends:[$table] RETURN NONE; DELETE ffd:[$table] RETURN NONE; DELETE scrams:[$table] RETURN NONE; DELETE environment:[$table] RETURN NONE; DELETE chunks:[$table] RETURN NONE;")
             .bind(("table", table.to_owned()))
             .await
             .and_then(surrealdb::IndexedResults::check)
@@ -969,5 +983,21 @@ pub async fn scrams(store: &Store, table: &str) -> anyhow::Result<Option<ScramSe
         .with_context(|| format!("reading the scram series of {table}"))?
         .take(0)
         .with_context(|| format!("reading the scram series of {table}"))?;
+    Ok(series.map(|series| series.0))
+}
+
+/// A build's environment series.
+///
+/// # Errors
+///
+/// When the query fails or the record doesn't parse.
+pub async fn environment(store: &Store, table: &str) -> anyhow::Result<Option<EnvironmentSeries>> {
+    let series: Option<SerdeWrapper<EnvironmentSeries>> = store
+        .query("SELECT first, last, units FROM ONLY environment:[$table]")
+        .bind(("table", table.to_owned()))
+        .await
+        .with_context(|| format!("reading the environment series of {table}"))?
+        .take(0)
+        .with_context(|| format!("reading the environment series of {table}"))?;
     Ok(series.map(|series| series.0))
 }

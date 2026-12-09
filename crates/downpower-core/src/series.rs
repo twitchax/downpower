@@ -18,6 +18,26 @@ pub(crate) fn months_between(from: NaiveDate, to: NaiveDate) -> i64 {
     i64::from(to.year() - from.year()) * 12 + i64::from(to.month()) - i64::from(from.month())
 }
 
+/// `numerator` over `denominator` as a percentage, or none over nothing.
+#[allow(clippy::cast_precision_loss, reason = "kWh totals far below 2^52")]
+pub(crate) fn percent(numerator: u64, denominator: u64) -> Option<f64> {
+    (denominator > 0).then(|| numerator as f64 / denominator as f64 * 100.0)
+}
+
+/// Whether the days shown, the range clipped to the data from `first` to `last`, leave out part of
+/// `year`.
+pub(crate) fn partial(first: Option<NaiveDate>, last: Option<NaiveDate>, year: i32, from: Option<NaiveDate>, to: Option<NaiveDate>) -> bool {
+    let (Some(january), Some(december)) = (NaiveDate::from_ymd_opt(year, 1, 1), NaiveDate::from_ymd_opt(year, 12, 31)) else {
+        return true;
+    };
+    let start = from.max(first);
+    let end = match (to, last) {
+        (Some(to), Some(last)) => Some(to.min(last)),
+        (to, last) => to.or(last),
+    };
+    start.is_none_or(|start| start > january) || end.is_none_or(|end| end < december)
+}
+
 /// Of `count` months from `first`, those whose first day falls from `from`'s month to `to`'s, as
 /// indexes: every month when the range is inverted.
 #[must_use]

@@ -7,7 +7,7 @@ use anyhow::Context as _;
 use chrono::{Datelike as _, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::series::{Monthly, month_of, month_range, months_between};
+use crate::series::{Monthly, month_of, month_range, months_between, partial, percent};
 use crate::{Families, Family, Res};
 
 /// Days in an average year, for unit-years.
@@ -121,15 +121,7 @@ impl Trends {
 
     /// Whether the days shown, the range clipped to the data, leave out part of `year`.
     pub(crate) fn partial(&self, year: i32, from: Option<NaiveDate>, to: Option<NaiveDate>) -> bool {
-        let (Some(january), Some(december)) = (NaiveDate::from_ymd_opt(year, 1, 1), NaiveDate::from_ymd_opt(year, 12, 31)) else {
-            return true;
-        };
-        let start = from.max(self.first);
-        let end = match (to, self.last) {
-            (Some(to), Some(last)) => Some(to.min(last)),
-            (to, last) => to.or(last),
-        };
-        start.is_none_or(|start| start > january) || end.is_none_or(|end| end < december)
+        partial(self.first, self.last, year, from, to)
     }
 
     /// The range's months, each with its first day.
@@ -154,12 +146,6 @@ pub struct Year {
     /// The days shown leave out part of the year: the range starts or ends inside it, or the data
     /// does.
     pub partial: bool,
-}
-
-/// `numerator` over `denominator` as a percentage, or none over nothing.
-#[allow(clippy::cast_precision_loss, reason = "kWh totals far below 2^52")]
-fn percent(numerator: u64, denominator: u64) -> Option<f64> {
-    (denominator > 0).then(|| numerator as f64 / denominator as f64 * 100.0)
 }
 
 impl Year {

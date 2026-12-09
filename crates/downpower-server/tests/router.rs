@@ -57,6 +57,7 @@ fn api_answers_503_until_a_build_is_current() {
         assert_eq!(get(&router, "/api/trends", &[]).await.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(get(&router, "/api/ffd", &[]).await.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(get(&router, "/api/scrams", &[]).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(get(&router, "/api/environment", &[]).await.status(), StatusCode::SERVICE_UNAVAILABLE);
     });
 }
 
@@ -351,5 +352,24 @@ fn uat_scrams_api_serves_the_series_over_the_ledger_span() {
         let days: u64 = series.units.iter().flat_map(|unit| &unit.days).map(|days| u64::from(*days)).sum();
         assert_eq!(days, build.summary.days, "a unit-day per row");
         assert!(series.units.iter().all(|unit| !unit.name.is_empty()), "every unit has its name");
+    });
+}
+
+#[test]
+fn uat_environment_series_api_serves_each_units_months_with_its_cooling() {
+    block_on(async {
+        let tmp = tempfile::tempdir().unwrap();
+        raw_store(tmp.path(), None);
+        let store = db::open(tmp.path()).await.unwrap();
+        let build = ledger::rebuild(&store, tmp.path(), Unknowns::Fail).await.unwrap();
+        let router = router(options(), store);
+
+        let response = get(&router, "/api/environment", &[]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let series: downpower_core::environment::Series = serde_json::from_slice(&body(response).await).unwrap();
+        assert_eq!(series.last, build.summary.last);
+        let days: u64 = series.units.iter().flat_map(|unit| &unit.days).map(|days| u64::from(*days)).sum();
+        assert_eq!(days, build.summary.days, "a unit-day per row");
+        assert!(series.units.iter().all(|unit| !unit.cooling.water_body.is_empty()), "every unit has its cooling");
     });
 }

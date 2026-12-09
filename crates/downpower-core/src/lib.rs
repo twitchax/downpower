@@ -4,6 +4,7 @@
 
 pub mod barcode;
 pub mod cooling;
+pub mod environment;
 pub mod explorer;
 pub mod family;
 pub mod ffd;

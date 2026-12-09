@@ -71,6 +71,7 @@ pub fn router(store: Store) -> Router {
         .route("/api/trends", get(trends))
         .route("/api/ffd", get(ffd))
         .route("/api/scrams", get(scrams))
+        .route("/api/environment", get(environment))
         .route("/api/unit-day/{docket}/{date}", get(unit_day))
         .with_state(api)
 }
@@ -403,6 +404,20 @@ async fn scrams(State(api): State<Api>) -> Response {
         Err(error) => return failed(&error),
     };
     match ledger::scrams(&api.store, &table).await {
+        Ok(Some(series)) => Json(series).into_response(),
+        Ok(None) => building(),
+        Err(error) => failed(&error),
+    }
+}
+
+/// The environment series of the current build, as JSON (PRD-0009 T-002).
+async fn environment(State(api): State<Api>) -> Response {
+    let table = match ledger::serving(&api.store).await {
+        Ok(Some(table)) => table,
+        Ok(None) => return building(),
+        Err(error) => return failed(&error),
+    };
+    match ledger::environment(&api.store, &table).await {
         Ok(Some(series)) => Json(series).into_response(),
         Ok(None) => building(),
         Err(error) => failed(&error),

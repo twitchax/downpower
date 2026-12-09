@@ -6,7 +6,7 @@
 use chrono::{Datelike as _, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::series::{month_range, months_between};
+use crate::series::{month_range, months_between, percent};
 use crate::trends::{DAYS_PER_YEAR, ScramKind, Trends};
 
 /// The plant system the text says started the scram: the most upstream cause it names, and when
@@ -266,12 +266,6 @@ impl Year {
     pub fn share(&self, system: System) -> Option<f64> {
         percent(self.lost_kwh[system.index()], self.capacity_kwh)
     }
-}
-
-/// `numerator` over `denominator` as a percentage, or none over nothing.
-#[allow(clippy::cast_precision_loss, reason = "kWh totals far below 2^52")]
-fn percent(numerator: u64, denominator: u64) -> Option<f64> {
-    (denominator > 0).then(|| numerator as f64 / denominator as f64 * 100.0)
 }
 
 /// The years from `from`'s month through `to`'s, with the trends' exposure and capacity. A scram

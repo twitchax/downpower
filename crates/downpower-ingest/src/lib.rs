@@ -8,6 +8,7 @@ pub mod capacity;
 pub mod chunks;
 pub mod cooling;
 pub mod eia;
+pub mod environment;
 pub mod episodes;
 pub mod events;
 pub mod facilities;

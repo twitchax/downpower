@@ -92,6 +92,8 @@ fn uat_rebuild_deterministic_twice_from_one_raw_store_gives_identical_rows() {
         assert_eq!(first_rows.len() as u64, first.summary.days);
         assert!(first_rows.len() > 90, "{} rows", first_rows.len());
         assert_eq!(build_tables(&store).await, std::slice::from_ref(&second.table), "the first build's table is dropped");
+        assert_eq!(stored::environment(&store, &first.table).await.unwrap(), None, "and its views");
+        assert!(stored::environment(&store, &second.table).await.unwrap().is_some());
         assert_eq!(stored::current(&store).await.unwrap(), Some(second));
     });
 }
@@ -235,7 +237,7 @@ fn ledger_a_current_record_in_an_older_shape_keeps_its_table_serving_until_a_reb
 }
 
 /// Everything a build serves: its rows, both barcodes' tags, both monthly series, the trends, the
-/// FFD series and the scram series.
+/// FFD series, the scram series and the environment series.
 type Served = (
     Vec<UnitDay>,
     Vec<String>,
@@ -243,6 +245,7 @@ type Served = (
     downpower_core::trends::Trends,
     downpower_core::ffd::Series,
     downpower_core::triggers::Series,
+    downpower_core::environment::Series,
 );
 
 async fn served(store: &db::Store, table: &str) -> Served {
@@ -259,6 +262,7 @@ async fn served(store: &db::Store, table: &str) -> Served {
         stored::trends(store, table).await.unwrap().unwrap(),
         stored::ffd(store, table).await.unwrap().unwrap(),
         stored::scrams(store, table).await.unwrap().unwrap(),
+        stored::environment(store, table).await.unwrap().unwrap(),
     )
 }
 

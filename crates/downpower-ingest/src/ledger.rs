@@ -67,23 +67,27 @@ impl Catalog {
     }
 }
 
+/// The catalog files the binary embeds, in the order the stamp hashes them.
+const EMBEDDED: [&str; 10] = [
+    crate::tags::TAGS,
+    crate::tags::UNCLASSIFIED,
+    crate::units::CATALOG,
+    capacity::CATALOG,
+    crate::facilities::CATALOG,
+    crate::xref::CATALOG,
+    crate::ffd::CATALOG,
+    crate::cannabis::CATALOG,
+    crate::triggers::CATALOG,
+    crate::cooling::CATALOG,
+];
+
 /// The stamp a build carries: 16 hex digits over [`LEDGER_VERSION`] and the catalog files the
 /// binary embeds.
 #[must_use]
 pub fn derived_version() -> String {
     let mut hasher = Sha256::new();
     hasher.update(LEDGER_VERSION.to_le_bytes());
-    for catalog in [
-        crate::tags::TAGS,
-        crate::tags::UNCLASSIFIED,
-        crate::units::CATALOG,
-        capacity::CATALOG,
-        crate::facilities::CATALOG,
-        crate::xref::CATALOG,
-        crate::ffd::CATALOG,
-        crate::cannabis::CATALOG,
-        crate::triggers::CATALOG,
-    ] {
+    for catalog in EMBEDDED {
         // Length-prefixed, so moving text from one file to the next changes the stamp.
         hasher.update((catalog.len() as u64).to_le_bytes());
         hasher.update(catalog.as_bytes());
@@ -153,10 +157,16 @@ impl UnitDay {
     pub fn cell(&self, layer: Layer) -> Cell {
         let family = match layer {
             Layer::Attributed => self.family,
-            Layer::Observed if self.method == Method::PrecedenceV1 => self.family,
+            Layer::Observed if self.observed() => self.family,
             Layer::Observed => Family::Unattributed,
         };
         Cell::new(family, self.power)
+    }
+
+    /// Whether the observed layer keeps the day's cause: the day's own reason names it.
+    #[must_use]
+    pub fn observed(&self) -> bool {
+        self.method == Method::PrecedenceV1
     }
 
     /// A row with numbers and no reason to observe.
@@ -531,5 +541,35 @@ fn dataset(store: &RawStore, events: &EventSet, unknowns: Unknowns) -> Res<Optio
             Ok(None)
         }
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use std::fs;
+    use std::path::Path;
+
+    use super::*;
+
+    /// A catalog the stamp leaves out wouldn't rebuild the ledger when it changes.
+    #[test]
+    fn the_stamp_hashes_every_catalog_the_crate_embeds() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        // Built at run time, so this file's own copy of it doesn't match.
+        let needle = ["/../../", "catalog/"].concat();
+        let mut embedded = Vec::new();
+        for entry in fs::read_dir(root.join("src")).unwrap() {
+            let source = fs::read_to_string(entry.unwrap().path()).unwrap();
+            embedded.extend(source.split(needle.as_str()).skip(1).map(|rest| rest.split('"').next().unwrap().to_owned()));
+        }
+        embedded.sort();
+        embedded.dedup();
+        assert!(embedded.len() >= 10, "{embedded:?}");
+        for name in embedded {
+            let text = fs::read_to_string(root.join("../../catalog").join(&name)).unwrap();
+            assert!(EMBEDDED.contains(&text.as_str()), "derived_version doesn't hash catalog/{name}");
+        }
     }
 }
