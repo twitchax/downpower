@@ -429,6 +429,58 @@ Findings (PRD-0008). Two of them revise Decision 25.
     stay neutral. A finding shows the day it was written and the data's last day then, because its
     numbers hold as of that day.
 
+## Decisions (settled 2026-12-09)
+
+The first of Decision 26's joins (PRD-0009), from a read of EIA-860's cooling tables and of the
+live ledger (`.prds/PRD-0009.log.md`).
+
+### Cooling and the environment page
+
+48. **Each unit's cooling is one reviewed row in `catalog/cooling.csv`,** written by `cargo xtask
+    cooling <dir>` from a directory of EIA-860 zips, as `capacity` works (Decision 22).
+    - EIA-860 has no generator-to-cooling link. A generator links to a stand-in boiler (`NSS1`)
+      and the boiler to a cooling ID, through `6_1_EnviroAssoc`'s `Boiler Generator` and `Boiler
+      Cooling` sheets. The systems are on `6_2_EnviroEquip`'s `Cooling` sheet. Several units can
+      share one system (Browns Ferry's `SITE`), and a unit can link to two (Robinson 2).
+    - The cooling table lists no nuclear plant before 2010, and the types barely change after it:
+      most changes are recodes (`OF`/`OS` became `ON` by 2012, `RF` became `RI` by 2016). So a unit
+      gets one row, from the newest file that links it, and it stands for every year. The review
+      decides the few changes that may be real (Comanche Peak's `ON` to `RC` in 2016, Clinton's
+      helper tower in 2020) and notes them in the row.
+    - The xtask reads the 2012, 2016, 2020 and 2025 files, which between them link every unit,
+      retired ones included, in the 2012 layout and the one used from 2016 on. A re-run keeps each
+      row's reviewed columns. The zips are not committed.
+    - A unit in `catalog/units.csv` without a row fails the tests.
+49. **Five cooling groups, by where the heat goes:** once-through to the sea or an estuary,
+    once-through to a river or lake, once-through with helper towers, a pond, lake or canal (`RC`),
+    and cooling towers. One tested function derives the group from the row's EIA codes and water
+    type.
+    - Each split shows in the ledger. Environmental losses from 1999 to 2025,
+      in full-unit-day equivalents per 1,000 unit-days, from the live barcode's power buckets:
+      0.70 at sea and estuary plants, 0.25 at river and lake ones, 0.62 with helper towers (96% of
+      it from June to September), 0.83 at ponds (mostly Turkey Point's canals), and 0.18 at
+      towers.
+    - EIA's own codes are kept in the row and shown in the unit table.
+50. **The water body is a cleaned name, reviewed by hand, plus EIA's water type** (fresh, saline,
+    brackish, reclaimed). EIA's `Cooling Water Source` is free text: 56 strings across the nuclear
+    plants' 100 cooling IDs, misspelled (`LAKE MICHEGAN`) and renamed between years (Peach Bottom's
+    `Susquehanna River` became `Conowingo Pond`). The water type gets the same review: Salem 1 and
+    2 share the Delaware estuary, but EIA's 2025 file calls one brackish and the other fresh.
+51. **An `/environment` page compares environmental losses across the cooling groups.**
+    - It counts the Environmental family's four causes (heat, weather, marine life,
+      unspecified) and, off by default, `main_condenser_inefficiencies`, the Equipment cause
+      Decision 17 kept apart for this. Each day counts under its cause in the layer, as on every
+      other view.
+    - Color is the cooling group throughout. The causes are a filter row (`?causes=`). It shows each
+      group's loss as a share of its net capacity by month of the year and by year, one line per
+      group, and a unit table: group, EIA's codes, water body, water type, and lost output per cause.
+    - It takes `?from&to&layer` like the other views, and the rebuild computes its series beside
+      theirs. The nav gains `environment` after `scrams`.
+    - Its intro says what it counts, and that the heat efficiency loss doesn't show in the NRC's
+      column (Decision 22).
+    - Cooling shows nowhere else until a finding needs it.
+    - One finding ships with it, measured on production after the deploy (Decision 47).
+
 ## Still open
 
 - **What the Power column measures.** Waiting on the NRC's reply (Decision 13). Its Data
