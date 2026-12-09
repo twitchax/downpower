@@ -20,7 +20,9 @@ use downpower_ingest::tags::{self, Family, Matched, Tags};
 use downpower_ingest::units::Units;
 
 mod capacity;
+mod cooling;
 mod crosscheck;
+mod eia860;
 mod events;
 mod ffd;
 mod finding;
@@ -31,6 +33,7 @@ mod triggers;
 const REASONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../catalog/reasons.tsv");
 const UNCLASSIFIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../catalog/unclassified.tsv");
 const CAPACITY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../catalog/capacity.csv");
+const COOLING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../catalog/cooling.csv");
 
 #[derive(Debug, Parser)]
 struct Cli {
@@ -66,6 +69,14 @@ enum Command {
     /// zips in `dir`: eia860a1999.zip, eia860a2000.zip and eia8602001.zip to eia8602006.zip, from
     /// <https://www.eia.gov/electricity/data/eia860/>.
     Capacity {
+        /// The directory holding the zips.
+        dir: PathBuf,
+    },
+    /// Rewrites catalog/cooling.csv, each unit's cooling systems, from EIA-860 zips in `dir`:
+    /// eia8602012.zip, eia8602016.zip, eia8602020.zip and eia8602025.zip, from
+    /// <https://www.eia.gov/electricity/data/eia860/>. Keeps each row's reviewed columns (water
+    /// body, water type, note); a new row's water body is blank until reviewed.
+    Cooling {
         /// The directory holding the zips.
         dir: PathBuf,
     },
@@ -130,6 +141,7 @@ fn main() -> anyhow::Result<()> {
         Command::Summary => summary(&cli.data_dir),
         Command::Eia => eia(&cli.data_dir),
         Command::Capacity { dir } => capacity::run(&dir, Path::new(CAPACITY)),
+        Command::Cooling { dir } => cooling::run(&dir, Path::new(COOLING)),
         Command::Crosscheck { dir } => crosscheck::run(&cli.data_dir, &dir),
         Command::Events => events::run(&cli.data_dir),
         Command::Oracle => oracle::run(&cli.data_dir),

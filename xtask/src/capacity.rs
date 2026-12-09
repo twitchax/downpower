@@ -4,14 +4,16 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::fs::{self, File};
-use std::io::{Cursor, Read as _};
+use std::fs;
+use std::io::Cursor;
 use std::path::Path;
 
 use anyhow::{Context as _, bail, ensure};
-use calamine::{Data, Reader as _, Xls};
+use calamine::{Reader as _, Xls};
 
 use downpower_ingest::units::{EiaGenerator, Units};
+
+use crate::eia860::{member, text};
 
 const FIRST_YEAR: i32 = 1999;
 const LAST_YEAR: i32 = 2006;
@@ -73,28 +75,9 @@ fn layout(year: i32) -> Layout {
     }
 }
 
-/// The member of `zip` named `name`, ignoring case.
-fn member(zip: &Path, name: &str) -> anyhow::Result<Vec<u8>> {
-    let mut archive = zip::ZipArchive::new(File::open(zip).with_context(|| format!("opening {}", zip.display()))?)?;
-    let index = (0..archive.len())
-        .find(|&index| archive.name_for_index(index).is_some_and(|member| member.is_ok_and(|member| member.eq_ignore_ascii_case(name))))
-        .with_context(|| format!("{} has no {name}", zip.display()))?;
-    let mut bytes = Vec::new();
-    archive.by_index(index)?.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-/// A spreadsheet or dBase cell as text, trimmed.
-fn text(cell: &Data) -> String {
-    match cell {
-        Data::Float(value) if value.fract() == 0.0 => format!("{value:.0}"),
-        other => other.to_string().trim().to_owned(),
-    }
-}
-
 /// Every row of the year's generator table, as column → text.
 fn rows(dir: &Path, year: i32, layout: &Layout) -> anyhow::Result<Vec<BTreeMap<String, String>>> {
-    let bytes = member(&dir.join(&layout.zip), &layout.member)?;
+    let bytes = member(&dir.join(&layout.zip), &layout.member, |name| name.eq_ignore_ascii_case(&layout.member))?;
     if layout.member.to_ascii_lowercase().ends_with(".dbf") {
         let mut reader = dbase::Reader::new(Cursor::new(bytes)).with_context(|| format!("reading {}", layout.member))?;
         let mut rows = Vec::new();
