@@ -172,6 +172,35 @@ fn text(text: &str) -> String {
 }
 
 #[test]
+fn e2e_environment_serve_renders_the_page_its_series_and_the_cause_filter() {
+    let tmp = tempfile::tempdir().unwrap();
+    raw_store(tmp.path(), None);
+    let (_server, base) = serve(tmp.path());
+
+    block_on(async move {
+        let client = reqwest::Client::new();
+        let series: downpower_core::environment::Series = serde_json::from_slice(&get_ok(&client, &format!("{base}/api/environment"), Duration::from_secs(60)).await).unwrap();
+        assert_eq!(series.first.map(|first| first.to_string()), Some("2025-07-01".to_owned()));
+        assert!(series.units.len() > 90, "the fixture's units, each with its cooling: {}", series.units.len());
+        assert!(series.units.iter().all(|unit| !unit.cooling.water_body.is_empty()));
+        let page = String::from_utf8(get_ok(&client, &format!("{base}/environment?causes=heat,condenser"), Duration::from_secs(5)).await).unwrap();
+        assert!(page.contains("<h1>Environmental losses</h1>"), "{page}");
+        for part in [
+            "Lost output by month of the year",
+            "Lost output by year",
+            "By unit",
+            "Once-through with helper towers",
+            r#"class="swatch line-key group-helper-towers dashed""#,
+            r#"aria-label="Causes counted""#,
+            "Condenser inefficiency",
+        ] {
+            assert!(page.contains(part), "{part}");
+        }
+        assert!(page.contains(r#"href="/environment""#), "the nav links it");
+    });
+}
+
+#[test]
 fn e2e_findings_serve_the_index_each_finding_with_its_tags_and_each_views_line() {
     use downpower_app::findings::FINDINGS;
     use downpower_app::views::View;

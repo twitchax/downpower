@@ -55,7 +55,7 @@ pub fn Filters(state: Memo<ViewState>, #[prop(default = true)] markers: bool) ->
 
 /// Attributed or observed (Decision 20).
 #[component]
-fn Layers(state: Memo<ViewState>) -> impl IntoView {
+pub(crate) fn Layers(state: Memo<ViewState>) -> impl IntoView {
     let go = navigator();
     let buttons = Layer::ALL
         .map(|layer| {

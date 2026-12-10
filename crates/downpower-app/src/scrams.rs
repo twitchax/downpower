@@ -17,7 +17,7 @@ use downpower_core::trends::Trends;
 use downpower_core::triggers::{self, Circumstance, Series, System, UnitRow, Year};
 
 use crate::bars;
-use crate::chart::{self, Chart, Column, Figure, Line, Mark, Table, one, percent, scale, year_label};
+use crate::chart::{self, Chart, Column, Figure, Line, MIN_UNIT_DAYS, Mark, Table, gwh, one, percent, scale, year_label};
 use crate::filters::Range;
 use crate::findings::FindingsOn;
 use crate::state::ViewState;
@@ -202,9 +202,6 @@ pub fn tied_rate(years: &[Year]) -> (Chart, Table) {
     };
     (Chart { columns, top, ticks, marks, readouts }, table)
 }
-
-/// Unit-days a unit needs over the range to get a row: a year, since a rate over less is noise.
-const MIN_UNIT_DAYS: u32 = 365;
 
 /// The unit table's rows: units with a year or more in service over the range, most scrams per
 /// unit-year first.
@@ -400,7 +397,7 @@ fn UnitTable(data: Memo<Option<(Arc<Trends>, Arc<Series>)>>, state: Memo<ViewSta
                         <td>{row.scrams}</td>
                         <td>{per_100(row.scrams, row.unit_days)}</td>
                         <td>{row.median_days.map_or_else(|| "–".to_owned(), one)}</td>
-                        <td>{(row.lost_kwh + 500_000) / 1_000_000}</td>
+                        <td>{gwh(row.lost_kwh)}</td>
                         <td>{leading}</td>
                     </tr>
                 }

@@ -23,3 +23,15 @@ $groups: once-through-sea, once-through-river, helper-towers, pond, tower;
   .group-#{$group} { background: var(--group-#{$group}); }
   path.group-#{$group} { stroke: var(--group-#{$group}); }
 }
+
+// Each group is a 2px line (the dataviz skill's line spec), and its legend and readout keys are
+// short lines too. Helper towers dash, line and keys alike: the mask cuts any key's fill into
+// dashes, so the key keeps its group's color.
+path.line { fill: none; stroke-width: 2px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+path.line.dashed { stroke-dasharray: 5 5; }
+.swatch.line-key { width: 16px; height: 2px; }
+.line-key.dashed, .key.dashed { mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 7px); }
+
+// The unit table's cooling columns (group, EIA codes, water body, water) are words, read from
+// the left; the numbers after them stay right-aligned.
+.totals.cooling td:nth-child(-n+5), .totals.cooling thead th:nth-child(-n+5) { text-align: left; }

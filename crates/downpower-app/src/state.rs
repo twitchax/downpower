@@ -1,11 +1,12 @@
 //! The views' shared filter state, kept in the URL query so every view is a permalink (DESIGN.md
 //! Decisions 23 and 24): `?from=2010-01-01&to=2020-12-31&layer=observed&families=forced,grid&events=1&table=1`.
-//! A parameter at its default is left out.
+//! A parameter at its default is left out, and each view reads only its own (`View::reads`).
 
 use chrono::{Datelike as _, NaiveDate};
 
 use downpower_core::Families;
 use downpower_core::barcode::Layer;
+use downpower_core::environment::Causes;
 
 /// What the barcode and the stacked area show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,8 @@ pub struct ViewState {
     pub layer: Layer,
     /// The families drawn in color; the rest recede to gray.
     pub families: Families,
+    /// The causes `/environment` counts (Decision 51).
+    pub causes: Causes,
     /// Whether the barcode draws the event markers, off by default (Decision 35).
     pub events: bool,
     /// Whether the stacked area shows its table view beneath the chart.
@@ -29,6 +32,7 @@ impl Default for ViewState {
             to: None,
             layer: Layer::default(),
             families: Families::ALL,
+            causes: Causes::DEFAULT,
             events: false,
             table: false,
         }
@@ -46,6 +50,7 @@ impl ViewState {
             to: date("to"),
             layer: param("layer").and_then(|slug| Layer::from_slug(&slug)).unwrap_or_default(),
             families: param("families").map_or(Families::ALL, |param| Families::from_param(&param)),
+            causes: param("causes").map_or(Causes::DEFAULT, |param| Causes::from_param(&param)),
             events: param("events").as_deref() == Some("1"),
             table: param("table").as_deref() == Some("1"),
         }
@@ -74,6 +79,9 @@ impl ViewState {
         }
         if self.families != Families::ALL {
             params.push(format!("families={}", self.families.to_param()));
+        }
+        if self.causes != Causes::DEFAULT {
+            params.push(format!("causes={}", self.causes.to_param()));
         }
         if self.events {
             params.push("events=1".to_owned());
@@ -130,6 +138,7 @@ mod tests {
     use std::collections::HashMap;
 
     use downpower_core::Family;
+    use downpower_core::environment::Cause;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -172,11 +181,12 @@ mod tests {
             to: "2020-12-31".parse().ok(),
             layer: Layer::Observed,
             families: Families::NONE.with(Family::Forced).with(Family::Grid),
+            causes: Causes::NONE.with(Cause::Heat),
             events: true,
             table: true,
         };
         let query = state.to_query();
-        assert_eq!(query, "?from=2010-01-01&to=2020-12-31&layer=observed&families=grid,forced&events=1&table=1");
+        assert_eq!(query, "?from=2010-01-01&to=2020-12-31&layer=observed&families=grid,forced&causes=heat&events=1&table=1");
         let pairs: Vec<(&str, &str)> = query.trim_start_matches('?').split('&').filter_map(|pair| pair.split_once('=')).collect();
         assert_eq!(parse(&pairs), state);
     }
@@ -187,6 +197,42 @@ mod tests {
         assert!(!parse(&[("events", "yes")]).events);
         assert!(!ViewState::default().events);
         assert_eq!(ViewState { events: true, ..ViewState::default() }.to_query(), "?events=1");
+    }
+
+    #[test]
+    fn uat_environment_state_round_trips_through_its_query() {
+        let state = ViewState {
+            from: "2010-06-01".parse().ok(),
+            to: "2020-09-30".parse().ok(),
+            layer: Layer::Observed,
+            causes: Causes::NONE.with(Cause::Heat).with(Cause::Condenser),
+            table: true,
+            ..ViewState::default()
+        };
+        let query = state.to_query();
+        assert_eq!(query, "?from=2010-06-01&to=2020-09-30&layer=observed&causes=heat,condenser&table=1");
+        assert_eq!(ViewState::parse_query(&query), state);
+    }
+
+    #[test]
+    fn uat_environment_state_causes_ride_in_the_url_only_off_the_environmental_four() {
+        assert_eq!(ViewState::default().causes, Causes::DEFAULT);
+        assert!(!ViewState::default().causes.contains(Cause::Condenser), "condenser inefficiency is added by hand");
+        assert_eq!(
+            ViewState {
+                causes: Causes::ALL,
+                ..ViewState::default()
+            }
+            .to_query(),
+            "?causes=heat,weather,marine_life,unspecified,condenser"
+        );
+        let none = ViewState {
+            causes: Causes::NONE,
+            ..ViewState::default()
+        };
+        assert_eq!(none.to_query(), "?causes=");
+        assert_eq!(ViewState::parse_query(&none.to_query()), none, "an empty set stays empty");
+        assert_eq!(parse(&[("causes", "condenser,algae")]).causes, Causes::NONE.with(Cause::Condenser), "an unknown cause is dropped");
     }
 
     #[test]

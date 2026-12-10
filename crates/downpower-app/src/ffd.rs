@@ -46,7 +46,7 @@ fn rewrite(years: &[Year]) -> Option<Mark> {
     let days = if NaiveDate::from_ymd_opt(date.year(), 2, 29).is_some() { 366.0 } else { 365.0 };
     let x = x + width * f64::from(date.ordinal0()) / days;
     Some(Mark::Line {
-        class: "rule",
+        class: "rule".to_owned(),
         path: format!("M{x:.1},0V{HEIGHT}"),
         partial: false,
     })
@@ -569,7 +569,7 @@ mod tests {
         // 36,525 unit-days is 100 unit-years: 10 drug-related and 30 in all.
         assert_eq!(rate_table.rows[0], ["2007", "100.0", "10.0", "30.0"]);
         assert_eq!(rate_chart.readouts[2].0, "2026 (partial) · 30.0 per 100 over 100.0 unit-years");
-        let rules: Vec<&Mark> = rate_chart.marks.iter().filter(|mark| matches!(mark, Mark::Line { class: "rule", .. })).collect();
+        let rules: Vec<&Mark> = rate_chart.marks.iter().filter(|mark| matches!(mark, Mark::Line { class, .. } if class == "rule")).collect();
         assert_eq!(rules.len(), 1, "one rule, in 2008's column");
         let (share_chart, share_table) = shares(&years);
         assert_eq!(share_table.rows[0], ["2007", "100.0", "25.00%", "50.00%"]);

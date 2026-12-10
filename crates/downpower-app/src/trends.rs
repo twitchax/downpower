@@ -17,7 +17,7 @@ use downpower_core::trends::{self as fleet, OutageYear, ScramKind, Season, Trend
 use downpower_core::{Families, Family};
 
 use crate::bars;
-use crate::chart::{self, Chart, Column, Figure, Line, Mark, Table, one, percent, scale, year_label};
+use crate::chart::{self, Chart, Column, Figure, Line, MONTHS, Mark, Table, one, percent, scale, year_label};
 use crate::filters::Filters;
 use crate::findings::FindingsOn;
 use crate::state::ViewState;
@@ -105,9 +105,6 @@ pub fn loss_by_year(years: &[Year], visible: Families) -> (Chart, Table) {
     (family_chart(columns, &values, visible, headings), table)
 }
 
-/// The three-letter names of the months.
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 /// The same share by calendar month, across the range's years.
 #[must_use]
 pub fn loss_by_month(seasons: &[Season; 12], visible: Families) -> (Chart, Table) {
@@ -153,7 +150,7 @@ pub fn outage_length(years: &[OutageYear]) -> (Chart, Table) {
             partial: year.partial,
         });
         marks.push(Mark::Line {
-            class: "median",
+            class: "median".to_owned(),
             path: line,
             partial: year.partial,
         });
@@ -489,7 +486,7 @@ mod tests {
         }];
         let (chart, table) = outage_length(&years);
         assert_eq!(chart.marks.len(), 2);
-        assert!(matches!(&chart.marks[1], Mark::Line { class: "median", .. }));
+        assert!(matches!(&chart.marks[1], Mark::Line { class, .. } if class == "median"));
         assert_eq!(chart.readouts[0].1[1].value, "22.5–32.5 days");
         assert_eq!(table.rows[0], ["2024", "3", "25.0", "22.5", "32.5", "20", "40"]);
     }

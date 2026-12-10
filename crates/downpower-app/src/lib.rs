@@ -11,6 +11,7 @@ pub mod bars;
 #[cfg(feature = "hydrate")]
 mod browser;
 pub mod chart;
+pub mod environment;
 pub mod event;
 pub mod explorer;
 pub mod ffd;
@@ -35,6 +36,7 @@ use leptos_router::{
 };
 
 use crate::barcode::BarcodeView;
+use crate::environment::EnvironmentPage;
 use crate::event::EventPage;
 use crate::explorer::EventsExplorer;
 use crate::ffd::FfdPage;
@@ -90,6 +92,7 @@ pub fn App() -> impl IntoView {
                     <a href="/findings">"findings"</a>
                     <a href="/trends">"trends"</a>
                     <a href="/scrams">"scrams"</a>
+                    <a href="/environment">"environment"</a>
                     <a href="/events">"events"</a>
                     <a href="/ffd">"ffd"</a>
                     <a href="/status">"status"</a>
@@ -102,6 +105,7 @@ pub fn App() -> impl IntoView {
                     <Route path=(StaticSegment("findings"), ParamSegment("stem")) view=FindingPage />
                     <Route path=StaticSegment("trends") view=TrendsPage />
                     <Route path=StaticSegment("scrams") view=ScramsPage />
+                    <Route path=StaticSegment("environment") view=EnvironmentPage />
                     <Route path=StaticSegment("ffd") view=FfdPage />
                     <Route path=StaticSegment("status") view=StatusPage />
                 </Routes>

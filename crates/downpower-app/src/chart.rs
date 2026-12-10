@@ -31,7 +31,7 @@ pub struct Column {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mark {
     Rect { class: String, rect: Rect, partial: bool },
-    Line { class: &'static str, path: String, partial: bool },
+    Line { class: String, path: String, partial: bool },
 }
 
 /// One line of a column's readout: its swatch's class, the value as shown, and what it is.
@@ -81,6 +81,18 @@ pub(crate) fn figure<const N: usize>(spec: Figure, charts: Memo<Option<[(Chart, 
     }
 }
 
+/// The three-letter names of the months.
+pub(crate) const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// Unit-days a unit needs over the range to get a row in a unit table: a year, since a rate over
+/// less is noise.
+pub(crate) const MIN_UNIT_DAYS: u32 = 365;
+
+/// Energy in whole gigawatt-hours, rounded.
+pub(crate) fn gwh(kwh: u64) -> String {
+    ((kwh + 500_000) / 1_000_000).to_string()
+}
+
 /// A percentage to two places.
 pub(crate) fn percent(value: f64) -> String {
     format!("{value:.2}%")
@@ -99,7 +111,14 @@ pub(crate) fn year_label(year: i32, partial: bool) -> String {
 /// The scale over `peak`, each tick labeled with `unit` after it.
 pub(crate) fn scale(peak: f64, unit: &str) -> (f64, Vec<(f64, String)>) {
     let (top, ticks) = area::ticks(peak, 5);
-    (top, ticks.into_iter().map(|tick| (tick, format!("{tick}{unit}"))).collect())
+    (top, ticks.into_iter().map(|tick| (tick, format!("{}{unit}", tick_label(tick)))).collect())
+}
+
+/// A tick's value without the float noise a fractional step leaves (3 × 0.1 is
+/// 0.30000000000000004): six places, then the trailing zeros dropped.
+fn tick_label(tick: f64) -> String {
+    let label = format!("{tick:.6}");
+    label.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 /// The columns whose labels show: all of a dozen months, and past 14 years, every 2nd, 5th or 10th
@@ -282,6 +301,14 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn a_scale_under_one_labels_its_ticks_without_float_noise() {
+        let labels = |peak: f64| scale(peak, "%").1.into_iter().map(|(_, label)| label).collect::<Vec<_>>();
+        assert_eq!(labels(0.37), ["0%", "0.1%", "0.2%", "0.3%", "0.4%"]);
+        assert_eq!(labels(0.18), ["0%", "0.05%", "0.1%", "0.15%", "0.2%"]);
+        assert_eq!(labels(37.0), ["0%", "10%", "20%", "30%", "40%"]);
+    }
 
     #[test]
     fn past_fourteen_years_the_labels_thin_and_months_all_show() {
