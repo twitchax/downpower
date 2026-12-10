@@ -2,11 +2,13 @@
 
 [advisories]
 ignore = [
-    # rsa 0.9 (Marvin Attack timing side channel) and crypto-bigint 0.5 (non-constant-time
-    # arithmetic) arrive only through jsonwebtoken, which SurrealDB uses to verify tokens on its
+    # rsa 0.9 (Marvin Attack timing side channel), crypto-bigint 0.5 (non-constant-time
+    # arithmetic) and curve25519-dalek 4.1 (an AVX-512 scalar multiplication bug, through
+    # ed25519-dalek) arrive only through jsonwebtoken, which SurrealDB uses to verify tokens on its
     # network sign-in path. downpower embeds the store (kv-surrealkv) and never signs in, so no key
-    # or token reaches either crate. Drop both once surrealdb-core ships a jsonwebtoken on rsa >= 0.10
-    # and crypto-bigint >= 0.7.6.
+    # or token reaches any of them. Drop each once surrealdb-core ships a jsonwebtoken on rsa >= 0.10,
+    # crypto-bigint >= 0.7.6 and curve25519-dalek >= 5.1 (surrealdb 4.1 moves to jsonwebtoken 11).
     "RUSTSEC-2023-0071",
     "RUSTSEC-2026-0387",
+    "RUSTSEC-2026-0620",
 ]
