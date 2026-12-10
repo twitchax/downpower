@@ -158,6 +158,17 @@ Every subcommand SHALL use `DOWNPOWER_DATA_DIR` as its data dir, `./data` when i
 - **WHEN** a unit is absent from the 2003 file but present in 2004's
 - **THEN** its 2003 row takes the 2004 rating, with `eia860_year` 2004
 
+### Requirement: xtask cooling
+`cargo xtask cooling <dir>` SHALL rewrite `catalog/cooling.csv` from the EIA-860 zips in `<dir>` (`eia8602025.zip`, `eia8602020.zip`, `eia8602016.zip`, `eia8602012.zip`), following each unit's generator to its stand-in boiler and the boiler to its cooling IDs, from the newest file that links it, and keeping a row's water type, water body and note. It SHALL print the rows needing a water body and each kept water type EIA's differs from, and fail when no file links a unit. (PRD-0009 T-001)
+
+#### Scenario: A unit only the 2012 file links
+- **WHEN** the 2025 file links Browns Ferry 1 and Robinson 2 and only the 2012 file links Kewaunee
+- **THEN** Browns Ferry 1's row reads `ON+OT` from 2025, and Kewaunee's `ON` from 2012
+
+#### Scenario: A re-run
+- **WHEN** Kewaunee's reviewed row keeps `SA` and its water body, and EIA says `FR`
+- **THEN** the row keeps both, and the command prints `Kewaunee: EIA's water type is FR; the row keeps SA`
+
 ### Requirement: xtask crosscheck
 `cargo xtask crosscheck <dir>` SHALL compare the stored 1999 to 2016 status pages with the CSVs in `<dir>`, the `Data` directory of a clone of `mike-welch/NRC_Power_Reactor_Status_Reports`, matching units by docket with the old reading-room names included, and print power and reason agreement by year. It SHALL fail when `<dir>` holds no CSV rows. (PRD-0002 T-012)
 

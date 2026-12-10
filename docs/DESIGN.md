@@ -251,7 +251,7 @@ Decisions 10, 12 and 13 were revised later on 2026-11-12, after the nrc.gov 403 
     - **PRD-0006:** fleet trends from the ledger alone (added 2026-11-18): loss as a share of net
       capacity by year and month of the year, refueling outage length, and scrams per 100
       operating unit-years.
-    - **Then the joins, in order:** EIA-860 cooling type and water body, then NOAA hourly weather
+    - **Then the joins, in order:** EIA-860 cooling type and water body (PRD-0009, Decisions 48–51), then NOAA hourly weather
       (wet-bulb), then EIA-923 generation, then EIA-923 Schedule 8D, then USGS intake temperature,
       then EIA-930.
 27. **Domain: `downpower.twitchax.com`.** DNS is on Cloudflare. A domain of its own only if the

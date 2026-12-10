@@ -531,7 +531,7 @@ In the attributed layer a unit-day SHALL carry its attributed family, and in the
 - **THEN** the day is Forced in the attributed layer and Unattributed in the observed layer
 
 ### Requirement: Derived version
-Every build SHALL record a `derived_version`, 16 lowercase hex digits hashing the ledger version constant and the catalog files the binary embeds (`tags.toml`, `unclassified.tsv`, `units.csv`, `capacity.csv`, `facilities.csv`, `xref.toml`, `ffd.toml`, `cannabis.csv` and `triggers.toml` under `catalog/`), so a new ledger version or a catalog change changes it. (PRD-0002 T-008 T-009, PRD-0003 T-004 T-005, PRD-0005 T-006, PRD-0007 T-005)
+Every build SHALL record a `derived_version`, 16 lowercase hex digits hashing the ledger version constant and the catalog files the binary embeds (`tags.toml`, `unclassified.tsv`, `units.csv`, `capacity.csv`, `facilities.csv`, `xref.toml`, `ffd.toml`, `cannabis.csv`, `triggers.toml` and `cooling.csv` under `catalog/`), so a new ledger version or a catalog change changes it. (PRD-0002 T-008 T-009, PRD-0003 T-004 T-005, PRD-0005 T-006, PRD-0007 T-005, PRD-0009 T-002)
 
 #### Scenario: A stable stamp
 - **WHEN** the derived version is computed twice by one binary

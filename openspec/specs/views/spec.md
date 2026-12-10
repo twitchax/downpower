@@ -1,11 +1,11 @@
 # views Specification
 
 ## Purpose
-The pages a reader sees: the home page's filters, fleet barcode and stacked area of reported power reduction, the fleet trends and the fitness-for-duty page, which share one state kept in the URL so every view is a permalink, the events explorer, the findings' pages (as `findings` describes), and `/status`, which says what the ledger rests on.
+The pages a reader sees: the home page's filters, fleet barcode and stacked area of reported power reduction, the fleet trends and the fitness-for-duty page, which share one state kept in the URL so every view is a permalink, the environmental losses page (as `environment` describes), the events explorer, the findings' pages (as `findings` describes), and `/status`, which says what the ledger rests on.
 
 ## Requirements
 ### Requirement: Pages
-The site SHALL render the home page at `/`, `/findings` and each finding's page (as `findings` describes), `/trends`, `/scrams`, `/events`, one event at `/events/{number}`, `/ffd` and `/status`; any other path SHALL render `Page not found.` (PRD-0002 T-013 T-015, PRD-0004 T-004 T-005, PRD-0005 T-008, PRD-0006 T-005, PRD-0007 T-006, PRD-0008 T-003)
+The site SHALL render the home page at `/`, `/findings` and each finding's page (as `findings` describes), `/trends`, `/scrams`, `/environment`, `/events`, one event at `/events/{number}`, `/ffd` and `/status`; any other path SHALL render `Page not found.` (PRD-0002 T-013 T-015, PRD-0004 T-004 T-005, PRD-0005 T-008, PRD-0006 T-005, PRD-0007 T-006, PRD-0008 T-003, PRD-0009 T-004)
 
 #### Scenario: Both pages render
 - **WHEN** `downpower serve` is up over the fixture raw store
@@ -13,7 +13,7 @@ The site SHALL render the home page at `/`, `/findings` and each finding's page 
 - **AND** `/status` carries the heading `Status`
 
 ### Requirement: The nav and the icon
-Every page SHALL sit under a nav linking `downpower`, `findings`, `trends`, `scrams`, `events`, `ffd` and `status`, in that order, and declare the site's icon, `/favicon.svg`. (PRD-0002 T-013 T-015, PRD-0004 T-004 T-005, PRD-0005 T-008, PRD-0006 T-005, PRD-0007 T-006, PRD-0008 T-003)
+Every page SHALL sit under a nav linking `downpower`, `findings`, `trends`, `scrams`, `environment`, `events`, `ffd` and `status`, in that order, and declare the site's icon, `/favicon.svg`. (PRD-0002 T-013 T-015, PRD-0004 T-004 T-005, PRD-0005 T-008, PRD-0006 T-005, PRD-0007 T-006, PRD-0008 T-003, PRD-0009 T-004)
 
 #### Scenario: The icon
 - **WHEN** `downpower serve` is up over the fixture raw store
@@ -28,7 +28,7 @@ The home page's views SHALL share one state kept in the URL query: `from` and `t
 - **AND** that query parses back to the same state
 
 ### Requirement: One state across pages
-`/trends`, `/scrams` and `/ffd` SHALL read the home page's URL state, and a control on any of the four SHALL replace the state while keeping the page's path, so a link carries the range, layer and families from one to another. (PRD-0006 T-004, PRD-0007 T-006)
+`/trends`, `/scrams`, `/environment` and `/ffd` SHALL read the home page's URL state (`/environment` adding `causes`, as `environment` describes), and a control on any of the five SHALL replace the state while keeping the page's path, so a link carries the range, layer and families from one to another. (PRD-0006 T-004, PRD-0007 T-006, PRD-0009 T-004)
 
 #### Scenario: A range on the trends page
 - **WHEN** the reader presses 10 yr on `/trends`

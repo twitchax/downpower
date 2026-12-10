@@ -4,23 +4,26 @@
 The HTTP surface of `downpower serve` beyond the rendered pages: the `/api/*` routes the views read, their wire formats, ETags and 503s, the health check, gzip, and the cache policy every response carries.
 
 ## Requirements
-### Requirement: Routes
-The server SHALL answer `GET /healthz` with 200 and the body `ok`, and SHALL serve `/api/barcode/{layer}`, `/api/lost/{layer}`, `/api/unit-day/{docket}/{date}`, `/api/events`, `/api/events/counts`, `/api/events/{number}`, `/api/markers`, `/api/trends`, `/api/ffd`, `/api/scrams` and `/api/status`, where `{layer}` is `attributed` or `observed` and any other layer answers 404. (PRD-0001 T-001, PRD-0002 T-013 T-014 T-015, PRD-0004 T-003 T-006, PRD-0005 T-006, PRD-0006 T-003, PRD-0007 T-005)
+### Requirement: Health check
+The server SHALL answer `GET /healthz` with 200 and the body `ok`. (PRD-0001 T-001)
 
 #### Scenario: Health
 - **WHEN** a client GETs `/healthz`
 - **THEN** it answers 200 `ok`
+
+### Requirement: Routes
+The server SHALL serve `/api/barcode/{layer}`, `/api/lost/{layer}`, `/api/unit-day/{docket}/{date}`, `/api/events`, `/api/events/counts`, `/api/events/{number}`, `/api/markers`, `/api/trends`, `/api/ffd`, `/api/scrams`, `/api/environment` and `/api/status`, where `{layer}` is `attributed` or `observed` and any other layer answers 404. (PRD-0002 T-013 T-014 T-015, PRD-0004 T-003 T-006, PRD-0005 T-006, PRD-0006 T-003, PRD-0007 T-005, PRD-0009 T-002)
 
 #### Scenario: A layer that doesn't exist
 - **WHEN** a client GETs `/api/barcode/bogus` or `/api/lost/bogus`
 - **THEN** each answers 404
 
 ### Requirement: 503 until a build exists
-The barcode, lost, unit-day, trends, FFD and scrams routes SHALL answer 503 with `Retry-After: 30` and the body `the ledger is building` while no build has been made current, and the barcode, lost, trends, FFD and scrams routes SHALL do the same when the serving build stored no buffer or series for them. (PRD-0002 T-013 T-016, PRD-0005 T-006, PRD-0006 T-003, PRD-0007 T-005)
+The barcode, lost, unit-day, trends, FFD, scrams and environment routes SHALL answer 503 with `Retry-After: 30` and the body `the ledger is building` while no build has been made current, and all but unit-day SHALL do the same when the serving build stored no buffer or series for them. (PRD-0002 T-013 T-016, PRD-0005 T-006, PRD-0006 T-003, PRD-0007 T-005, PRD-0009 T-002)
 
 #### Scenario: A fresh volume
 - **WHEN** the database has never held a build
-- **THEN** `/api/barcode/attributed`, `/api/unit-day/05000323/2025-07-15`, `/api/trends`, `/api/ffd` and `/api/scrams` answer 503
+- **THEN** `/api/barcode/attributed`, `/api/unit-day/05000323/2025-07-15`, `/api/trends`, `/api/ffd`, `/api/scrams` and `/api/environment` answer 503
 
 ### Requirement: Routes read the serving build
 The data routes SHALL read the build the current-build record names, also while that record is in a shape the running binary can't parse, as `ledger` describes. (PRD-0002 T-020)
@@ -155,6 +158,13 @@ Responses SHALL be gzip-compressed when the request accepts gzip. (PRD-0002 T-01
 #### Scenario: Nothing named
 - **WHEN** a manual scram's text names no system or circumstance
 - **THEN** it serializes with `"kind":"manual","system":"not_named","circumstance":"none"`
+
+### Requirement: The environment series route
+`/api/environment` SHALL answer JSON `{first, last, units}`: the build's first month and last day, and each catalog unit with rows, by docket, with its `docket`, `name`, `cooling` (`group`, `types`, `water_type`, `water_body`), in-service `days` and `capacity_kwh` per month from `first`, and `lost`, each month's loss to a counted cause as `{month, cause, attributed, observed}` in kWh, as `environment` describes. (PRD-0009 T-002)
+
+#### Scenario: Over the fixture build
+- **WHEN** `/api/environment` is fetched after a rebuild of the fixture raw store
+- **THEN** its `last` matches the build summary's, its units' days sum to the build's days, and every unit has a water body
 
 ### Requirement: The event list
 `/api/events` SHALL answer JSON `{total, page, pages, rows}`: page `page`, 50 to a page, of the serving build's events the query selects (dates, category groups, state, a name, a unit's docket, a 10 CFR prefix, emergency class, scram, and words all found in the title, text or names), newest first by date then number, each row with its number, date, group, place, state, units, title, 10 CFR codes and scram and retraction flags. (PRD-0004 T-002 T-003)

@@ -23,7 +23,7 @@ The app SHALL fail to build, naming the file, when a name breaks the pattern; a 
 - **THEN** the build fails naming both and the number `0001`
 
 ### Requirement: The catalog check
-The test suite SHALL fail, naming the finding, when its `view` isn't `/`, `/trends`, `/scrams` or `/ffd`; its query sets a parameter the view doesn't read, or doesn't read back unchanged through the view's URL state (as `views` describes); its `figure` isn't one of the view's; or its title, summary or note still holds a `TODO`. (PRD-0008 T-001 T-004)
+The test suite SHALL fail, naming the finding, when its `view` isn't `/`, `/trends`, `/scrams`, `/environment` or `/ffd`; its query sets a parameter the view doesn't read, or doesn't read back unchanged through the view's URL state (as `views` describes); its `figure` isn't one of the view's; or its title, summary or note still holds a `TODO`. (PRD-0008 T-001 T-004)
 
 #### Scenario: A parameter the view doesn't read
 - **WHEN** a finding on `/ffd` has `query = "?from=2010-01-01"`
@@ -34,7 +34,7 @@ The test suite SHALL fail, naming the finding, when its `view` isn't `/`, `/tren
 - **THEN** the check fails with the query it reads back as, `?families=grid,forced`
 
 ### Requirement: Figure ids
-Every chart figure SHALL carry a stable id, unique on its view and in kebab case, as its HTML `id`: `/` has `barcode` and `lost`; `/trends` has `loss-by-year`, `loss-by-month`, `outage-length` and `scram-rate`; `/scrams` has `trigger-rate`, `trigger-loss` and `tied-rate`; `/ffd` has `ffd-count`, `ffd-rate` and `legal-share`. (PRD-0008 T-002)
+Every chart figure SHALL carry a stable id, unique on its view and in kebab case, as its HTML `id`: `/` has `barcode` and `lost`; `/trends` has `loss-by-year`, `loss-by-month`, `outage-length` and `scram-rate`; `/scrams` has `trigger-rate`, `trigger-loss` and `tied-rate`; `/environment` has `loss-by-month` and `loss-by-year`; `/ffd` has `ffd-count`, `ffd-rate` and `legal-share`. (PRD-0008 T-002, PRD-0009 T-004)
 
 #### Scenario: A link to a figure
 - **WHEN** a reader opens `/scrams#trigger-loss`
