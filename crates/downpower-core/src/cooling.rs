@@ -158,7 +158,8 @@ pub enum Group {
 }
 
 impl Group {
-    /// The order the charts list groups in, and their colors' order.
+    /// The order the charts list groups in. It is also the order their colors were validated in
+    /// as neighbors (`style/_groups.scss`), so it changes only with them.
     pub const ALL: [Self; 5] = [Self::OnceThroughSea, Self::OnceThroughRiver, Self::HelperTowers, Self::Pond, Self::Tower];
 
     /// The group's slot in a per-group array, in [`Group::ALL`]'s order.
@@ -178,7 +179,7 @@ impl Group {
         }
     }
 
-    /// The value as the API and the styles write it.
+    /// The value as the API writes it; the styles write it with hyphens (`style/_groups.scss`).
     #[must_use]
     pub const fn slug(self) -> &'static str {
         match self {
@@ -290,5 +291,21 @@ mod tests {
             assert_eq!(Group::of(&types(codes), water), None, "{codes} on {water:?}");
         }
         assert_eq!(Group::of(&[], WaterType::Fresh), None);
+    }
+
+    /// The group colors were validated as neighbors in [`Group::ALL`]'s order, so the stylesheet
+    /// lists them in it, one token and one class per group.
+    #[test]
+    fn the_palette_follows_the_groups_order() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../style/_groups.scss");
+        let styles = std::fs::read_to_string(path).expect("style/_groups.scss");
+        let expected: Vec<String> = Group::ALL.iter().map(|group| group.slug().replace('_', "-")).collect();
+
+        let tokens: Vec<&str> = styles.lines().filter_map(|line| line.trim().strip_prefix("--group-")?.split_once(':')).map(|(name, _)| name).collect();
+        assert_eq!(tokens, expected, "the --group-* tokens");
+
+        let list = styles.lines().find_map(|line| line.strip_prefix("$groups:")).expect("a $groups list");
+        let classes: Vec<&str> = list.trim().trim_end_matches(';').split(',').map(str::trim).collect();
+        assert_eq!(classes, expected, "the $groups list");
     }
 }

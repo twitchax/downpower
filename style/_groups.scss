@@ -1,0 +1,25 @@
+// The five cooling groups (docs/DESIGN.md Decision 49), for `/environment`. The dataviz skill's
+// reference hues as the site already ships them, in an order enumerated over every assignment of
+// five of the eight to `Group::ALL` and picked among the best: worst adjacent colorblind ΔE 16.3
+// light / 13.2 dark (target 8), normal vision 19.6 / 19.3 (floor 15), on --bg-0 and --bg-1 alike.
+// Water the plant draws straight from takes the cool hues (sea blue, river aqua), recirculation
+// the warm ones (pond yellow, tower magenta), and helper towers, which do both, violet between.
+// The charts draw lines, which cross, so any two groups can meet: over every pair the worst is
+// blue against violet at 10.5 / 9.8 in normal vision (no five of the eight pass 10.6) and magenta
+// against aqua at 1.6 under deuteranopia in dark mode, so the readout and the legend name every
+// line. Light-mode aqua, yellow and magenta sit under 3:1, so every chart carries a legend, a
+// readout and a table view. Change a value only with the validator run against both surfaces.
+:root {
+  --group-once-through-sea: light-dark(#2a78d6, #3987e5);
+  --group-once-through-river: light-dark(#1baf7a, #199e70);
+  --group-helper-towers: light-dark(#6250d6, #9085e9);
+  --group-pond: light-dark(#eda100, #c98500);
+  --group-tower: light-dark(#e87ba4, #d55181);
+}
+
+$groups: once-through-sea, once-through-river, helper-towers, pond, tower;
+
+@each $group in $groups {
+  .group-#{$group} { background: var(--group-#{$group}); }
+  path.group-#{$group} { stroke: var(--group-#{$group}); }
+}
