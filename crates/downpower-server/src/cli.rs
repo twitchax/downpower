@@ -1,16 +1,19 @@
 //! The `downpower` command line: `serve` (the default), `fetch`, `backfill` and `rebuild`.
 
+use std::ops::RangeInclusive;
 use std::path::Path;
 use std::time::Duration;
 
-use chrono::{NaiveDate, Utc};
+use chrono::{Datelike as _, NaiveDate, Utc};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use downpower_ingest::eia;
+use downpower_ingest::eia923;
 use downpower_ingest::fetch::{self, Config, Fetcher, Summary};
 use downpower_ingest::ledger::Unknowns;
 use downpower_ingest::nrc::{self, Report};
 use downpower_ingest::raw::RawStore;
+use downpower_ingest::units::Units;
 
 use crate::{daily, db, ledger};
 
@@ -26,8 +29,8 @@ pub struct Cli {
 pub enum Command {
     /// Serve the site (the default).
     Serve,
-    /// Fetch NRC pages (skipping the pages an earlier run settled) or EIA's nuclear outage file
-    /// into the raw store.
+    /// Fetch NRC pages (skipping the pages an earlier run settled), EIA's nuclear outage file or
+    /// EIA-923's annual zips into the raw store.
     Fetch(FetchArgs),
     /// Fetch every series through today, then rebuild the ledger, failing on any unit or tag the
     /// catalog doesn't know. A first run takes about a day.
@@ -70,6 +73,9 @@ pub enum SeriesArg {
     NucStatus,
     /// The NRC's scram dataset, in one request; the dates don't apply.
     ScramDataset,
+    /// EIA-923's annual zips, one per year of the dates, from 2003. A year EIA reissued is fetched
+    /// again this way.
+    Eia923,
 }
 
 impl SeriesArg {
@@ -79,7 +85,7 @@ impl SeriesArg {
         match self {
             Self::Status => Some(Report::PowerStatus),
             Self::Events => Some(Report::EventNotifications),
-            Self::NucStatus | Self::ScramDataset => None,
+            Self::NucStatus | Self::ScramDataset | Self::Eia923 => None,
         }
     }
 }
@@ -97,6 +103,7 @@ pub async fn fetch(args: &FetchArgs, data_dir: &Path) -> anyhow::Result<Summary>
     match (args.series, args.series.report()) {
         (_, Some(report)) => fetch_report(store, &args.pace, report, args.from, to).await,
         (SeriesArg::ScramDataset, None) => fetch_scram_dataset(store, &args.pace).await,
+        (SeriesArg::Eia923, None) => fetch_eia923(store, &args.pace, eia923_years(args.from, to)).await,
         (_, None) => fetch_nuc_status(&store).await,
     }
 }
@@ -118,13 +125,33 @@ async fn fetch_scram_dataset(store: RawStore, pace: &Pace) -> anyhow::Result<Sum
     Ok(Summary { stored: 1, ..Summary::default() })
 }
 
+/// The years of `from..=to`, from EIA-923's first year with unit IDs.
+fn eia923_years(from: NaiveDate, to: NaiveDate) -> RangeInclusive<i32> {
+    from.year().max(eia923::FIRST_YEAR)..=to.year()
+}
+
+async fn fetch_eia923(store: RawStore, pace: &Pace, years: RangeInclusive<i32>) -> anyhow::Result<Summary> {
+    let config = Config {
+        base_url: eia923::BASE_URL.to_owned(),
+        ..config(pace)
+    };
+    let mut fetcher = Fetcher::new(config, store.clone())?;
+    let units = Units::catalog()?;
+    let current_year = Utc::now().year();
+    let mut summary = Summary::default();
+    for year in years {
+        summary += daily::fetch_eia923(&mut fetcher, &store, &units, year, current_year).await?;
+    }
+    Ok(summary)
+}
+
 async fn fetch_nuc_status(store: &RawStore) -> anyhow::Result<Summary> {
     daily::fetch_nuc_status(store, eia::NUC_STATUS_URL).await?;
     Ok(Summary { stored: 1, ..Summary::default() })
 }
 
 /// Runs `downpower backfill`: every status and Event Notification page from 1999 through today,
-/// a fresh `NUC_STATUS` and scram dataset, then [`rebuild`].
+/// a fresh `NUC_STATUS` and scram dataset, EIA-923 from 2003, then [`rebuild`].
 ///
 /// # Errors
 ///
@@ -137,6 +164,8 @@ pub async fn backfill(pace: &Pace, data_dir: &Path) -> anyhow::Result<ledger::Bu
     }
     fetch_nuc_status(&RawStore::open(data_dir)?).await?;
     fetch_scram_dataset(RawStore::open(data_dir)?, pace).await?;
+    let summary = fetch_eia923(RawStore::open(data_dir)?, pace, eia923_years(nrc::FIRST_DAY, today)).await?;
+    tracing::info!(summary.stored, summary.unchanged, summary.missing, "fetched EIA-923");
     rebuild(data_dir).await
 }
 
@@ -192,6 +221,19 @@ mod unit {
             assert_eq!(args.series, expected);
             assert_eq!(args.series.report(), None);
         }
+    }
+
+    #[test]
+    fn fetch_takes_eia923_as_the_years_of_its_dates_from_2003() {
+        let Some(Command::Fetch(args)) = parse(&["fetch", "--series", "eia923", "--to", "2026-12-11"]).unwrap().command else {
+            panic!("not a fetch")
+        };
+
+        assert_eq!(args.series, SeriesArg::Eia923);
+        assert_eq!(args.series.report(), None);
+        assert_eq!(eia923_years(args.from, args.to.unwrap()), 2003..=2026, "the default --from, 1999, is before EIA-923's unit IDs");
+        let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+        assert_eq!(eia923_years(day("2010-06-01"), day("2011-01-01")), 2010..=2011);
     }
 
     #[test]

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use surrealdb::types::SerdeWrapper;
 
 use downpower_ingest::eia::{self, NucStatus};
+use downpower_ingest::eia923;
 use downpower_ingest::fetch::{self, Config, Fetcher, Summary};
 use downpower_ingest::nrc::Report;
 use downpower_ingest::raw::{RawStore, Record, Series};
@@ -226,6 +227,30 @@ pub async fn fetch_nuc_status(raw: &RawStore, url: &str) -> anyhow::Result<Optio
     nuc_status.check(&Units::catalog()?)?;
     tracing::info!(end = ?nuc_status.end(), "NUC_STATUS checks out");
     Ok(nuc_status.end())
+}
+
+/// Fetches EIA-923's zip for `year` into `raw` through `fetcher` (pointed at eia.gov), then parses
+/// the stored copy and checks its nuclear units against `units`, so a layout change or a new unit
+/// fails here, with what EIA served already on record. A year EIA hasn't published is no error.
+///
+/// # Errors
+///
+/// When the fetch stops (see [`eia923::fetch`]), the zip doesn't parse, or a unit is unknown.
+pub async fn fetch_eia923(fetcher: &mut Fetcher, raw: &RawStore, units: &Units, year: i32, current_year: i32) -> anyhow::Result<Summary> {
+    let summary = eia923::fetch(fetcher, year, current_year).await?;
+    if summary.stored > 0 {
+        let date = eia923::date(year)?;
+        let hash = raw
+            .records()?
+            .into_iter()
+            .rev()
+            .find(|record| record.series == Series::Eia923 && record.date == date)
+            .and_then(|record| record.sha256)
+            .with_context(|| format!("EIA-923 {year} was stored without a hash"))?;
+        eia923::parse(&raw.get(&hash)?).with_context(|| format!("parsing the EIA-923 {year} just stored"))?.check(units)?;
+        tracing::info!(year, "EIA-923 checks out");
+    }
+    Ok(summary)
 }
 
 /// Stores `run` in the `run` table.

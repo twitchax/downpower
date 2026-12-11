@@ -80,6 +80,15 @@ pub struct Summary {
     pub skipped: usize,
 }
 
+impl std::ops::AddAssign for Summary {
+    fn add_assign(&mut self, more: Self) {
+        self.stored += more.stored;
+        self.unchanged += more.unchanged;
+        self.missing += more.missing;
+        self.skipped += more.skipped;
+    }
+}
+
 /// How one page ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
@@ -179,6 +188,28 @@ impl Fetcher {
     /// As for [`Fetcher::run`].
     pub async fn file(&mut self, series: Series, path: &str, date: NaiveDate) -> Res<Summary> {
         let newest = self.store.latest(series)?.into_values().rev().find_map(|record| Some((record.sha256?, record.len)));
+        self.one(series, path, date, newest).await
+    }
+
+    /// Fetches `path`, one file standing for `date` (a year of EIA-923), and records it under that
+    /// date. A body matching the newest one stored for the date is recorded against its blob; a 404
+    /// in between, such as a try at a folder the file has moved out of, doesn't count as newer.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Fetcher::run`].
+    pub async fn dated_file(&mut self, series: Series, path: &str, date: NaiveDate) -> Res<Summary> {
+        let newest = self
+            .store
+            .records()?
+            .into_iter()
+            .rev()
+            .filter(|record| record.series == series && record.date == date)
+            .find_map(|record| Some((record.sha256?, record.len)));
+        self.one(series, path, date, newest).await
+    }
+
+    async fn one(&mut self, series: Series, path: &str, date: NaiveDate, newest: Option<(Hash, Option<u64>)>) -> Res<Summary> {
         let url = format!("{}{path}", self.config.base_url);
         let mut summary = Summary::default();
         match self.fetch(series, date, &url, newest.as_ref()).await? {
@@ -218,7 +249,7 @@ impl Fetcher {
         };
         let status = response.status();
         let record = |sha256, len| Record {
-            source: Source::Nrc,
+            source: series.source(),
             series,
             date,
             url: url.to_owned(),
@@ -260,7 +291,10 @@ impl Fetcher {
                 tracing::info!(?series, %date, "no page");
                 Ok(Attempt::Done(Outcome::Missing))
             }
-            StatusCode::FORBIDDEN => bail!("{url} returned 403. The NRC's bot block may be back, so the run stops here (docs/research/data-sources.md, \"The access problem\")"),
+            StatusCode::FORBIDDEN => match series.source() {
+                Source::Nrc => bail!("{url} returned 403. The NRC's bot block may be back, so the run stops here (docs/research/data-sources.md, \"The access problem\")"),
+                Source::Eia => bail!("{url} returned 403. eia.gov may be refusing automated requests, so the run stops here"),
+            },
             StatusCode::TOO_MANY_REQUESTS => Ok(Attempt::Retry(retry_after(&response))),
             status if status.is_server_error() => Ok(Attempt::Retry(retry_after(&response))),
             status => bail!("{url} returned {status}"),
@@ -277,7 +311,7 @@ fn retry_after(response: &Response) -> Option<Duration> {
 /// Whether a 200 body is whole. A connection cut mid-page still arrives as a 200.
 fn complete(series: Series, body: &[u8]) -> bool {
     match series {
-        Series::ScramDataset => ends_its_zip(body),
+        Series::ScramDataset | Series::Eia923 => ends_its_zip(body),
         Series::PowerStatus | Series::EventNotifications | Series::NucStatus => looks_complete(body),
     }
 }

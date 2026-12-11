@@ -13,8 +13,20 @@ use std::path::Path;
 
 use anyhow::{Context as _, bail, ensure};
 use calamine::{Data, Range, Reader as _, open_workbook_auto_from_rs};
+use chrono::NaiveDate;
 
-use crate::Res;
+use crate::fetch::{Fetcher, Summary};
+use crate::raw::Series;
+use crate::units::{EiaGenerator, Units};
+use crate::{Res, Void};
+
+/// eia.gov, which serves the zips under [`FOLDER`].
+pub const BASE_URL: &str = "https://www.eia.gov";
+
+const FOLDER: &str = "/electricity/data/eia923";
+
+/// The first year whose Page 1 gives every nuclear row a unit ID (DESIGN.md Decision 53).
+pub const FIRST_YEAR: i32 = 2003;
 
 /// Page 1's sheet. 2024 adds `Page 1 Puerto Rico` and `Page 1 Energy Storage` beside it.
 const GENERATION_SHEET: &str = "Page 1 Generation and Fuel Data";
@@ -37,7 +49,7 @@ const MONTHS: [(&str, &str); 12] = [
     ("dec", "december"),
 ];
 
-/// One nuclear unit's year of net generation, as Page 1 reports it.
+/// One nuclear unit's year of net generation, as Page 1 reports it, its rows summed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Generation {
     /// EIA's plant ID, `units.csv`'s `eia_plant`.
@@ -151,7 +163,7 @@ fn generation(bytes: &[u8]) -> Res<Vec<Generation>> {
             .with_context(|| format!("no net generation column for {long}"))?;
     }
 
-    let mut units = Vec::new();
+    let mut units: Vec<Generation> = Vec::new();
     for row in rows {
         let Some(plant) = plant_id(row, plant)? else { continue };
         if text(cell(row, fuel)) != "NUC" || plant == STATE_INCREMENT {
@@ -163,7 +175,19 @@ fn generation(bytes: &[u8]) -> Res<Vec<Generation>> {
         for (slot, &column) in net_mwh.iter_mut().zip(&netgen) {
             *slot = value(cell(row, column)).with_context(|| format!("plant {plant} unit {unit}"))?;
         }
-        units.push(Generation { plant, unit, net_mwh });
+        // EIA sometimes splits a unit's month across two rows (plant 6122 in June 2004), so a
+        // unit's rows are summed into one.
+        match units.iter_mut().find(|known| known.plant == plant && known.unit == unit) {
+            Some(known) => {
+                for (total, more) in known.net_mwh.iter_mut().zip(net_mwh) {
+                    *total = match (*total, more) {
+                        (Some(a), Some(b)) => Some(a + b),
+                        (a, b) => a.or(b),
+                    };
+                }
+            }
+            None => units.push(Generation { plant, unit, net_mwh }),
+        }
     }
     Ok(units)
 }
@@ -273,4 +297,68 @@ fn value(cell: &Data) -> Res<Option<f64>> {
         Data::String(text) => text.trim().replace(',', "").parse().map(Some).with_context(|| format!("{text:?} is not a number")),
         other => bail!("{other:?} is not a number"),
     }
+}
+
+impl Year {
+    /// Fails when a nuclear row names a unit the units catalog lacks.
+    ///
+    /// # Errors
+    ///
+    /// Listing every unknown (plant, unit).
+    pub fn check(&self, units: &Units) -> Void {
+        let unknown: Vec<String> = self
+            .generation
+            .iter()
+            .filter(|unit| {
+                units
+                    .by_eia(&EiaGenerator {
+                        plant: unit.plant,
+                        generator: unit.unit.clone(),
+                    })
+                    .is_none()
+            })
+            .map(|unit| format!("{} {}", unit.plant, unit.unit))
+            .collect();
+        ensure!(unknown.is_empty(), "EIA-923 names nuclear units catalog/units.csv lacks (plant unit): {}", unknown.join(", "));
+        Ok(())
+    }
+}
+
+/// The day a year's records carry, January 1, so the raw store keeps the newest body per year.
+///
+/// # Errors
+///
+/// When `year` is out of chrono's range.
+pub fn date(year: i32) -> Res<NaiveDate> {
+    NaiveDate::from_ymd_opt(year, 1, 1).with_context(|| format!("year {year}"))
+}
+
+/// The zip's path on eia.gov. EIA-906/920 files cover the years before 2008.
+fn path(year: i32, archived: bool) -> String {
+    let folder = if archived { "archive/xls" } else { "xls" };
+    let prefix = if year < 2008 { "f906920" } else { "f923" };
+    format!("{FOLDER}/{folder}/{prefix}_{year}.zip")
+}
+
+/// Fetches `year`'s zip into the raw store, through a fetcher pointed at [`BASE_URL`]. EIA keeps
+/// the current year to date and the newest final year under `xls/` and moves a year to
+/// `archive/xls/` once a newer final year replaces it, so a year from `current_year - 1` on is
+/// tried under `xls/` first and an older one under `archive/xls/`, each falling back to the other
+/// on a 404.
+///
+/// # Errors
+///
+/// As for [`Fetcher::run`]: a 403 stops it.
+pub async fn fetch(fetcher: &mut Fetcher, year: i32, current_year: i32) -> Res<Summary> {
+    let date = date(year)?;
+    let recent = year >= current_year - 1;
+    let mut summary = Summary::default();
+    for archived in [!recent, recent] {
+        let tried = fetcher.dated_file(Series::Eia923, &path(year, archived), date).await?;
+        summary += tried;
+        if tried.missing == 0 {
+            break;
+        }
+    }
+    Ok(summary)
 }

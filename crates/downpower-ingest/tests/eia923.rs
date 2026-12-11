@@ -1,12 +1,63 @@
 //! EIA-923's annual zips (PRD-0010 T-001): Page 1's per-unit monthly net generation and Schedule
-//! 8D's monthly cooling-water temperatures, in each layout from 2003 on. The fixtures, and the
-//! script that writes them, are in `tests/fixtures/eia923`.
+//! 8D's monthly cooling-water temperatures, in each layout from 2003 on, and fetching a year into
+//! the raw store. The fixtures, and the script that writes them, are in `tests/fixtures/eia923`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::http::{HeaderMap, StatusCode, Uri, header::USER_AGENT};
+use axum::response::IntoResponse;
+use chrono::NaiveDate;
 use pretty_assertions::assert_eq;
 
-use downpower_ingest::eia923::{self, Cooling, Generation};
+use downpower_ingest::eia923::{self, Cooling, Generation, Year};
+use downpower_ingest::fetch::{self, Config, Fetcher, Summary};
+use downpower_ingest::raw::{RawStore, Series, Source};
+use downpower_ingest::units::Units;
+
+/// Every request the fake saw: the path and the User-Agent.
+type Log = Arc<Mutex<Vec<(String, String)>>>;
+
+/// Serves `files` by path on a loopback port, answering `otherwise` for any other path.
+async fn fake(files: &[(&str, Vec<u8>)], otherwise: StatusCode) -> (String, Log) {
+    let log: Log = Arc::default();
+    let files: Arc<HashMap<String, Vec<u8>>> = Arc::new(files.iter().map(|(path, body)| ((*path).to_owned(), body.clone())).collect());
+    let app = Router::new().fallback({
+        let log = Arc::clone(&log);
+        move |uri: Uri, headers: HeaderMap| {
+            let agent = headers.get(USER_AGENT).and_then(|value| value.to_str().ok()).unwrap_or_default().to_owned();
+            log.lock().unwrap().push((uri.path().to_owned(), agent));
+            let body = files.get(uri.path()).cloned();
+            async move { body.map_or_else(|| otherwise.into_response(), IntoResponse::into_response) }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (base, log)
+}
+
+fn config(base_url: String) -> Config {
+    Config {
+        base_url,
+        interval: Duration::from_millis(1),
+        backoff: Duration::from_millis(1),
+        max_backoff: Duration::from_millis(1),
+        attempts: 2,
+    }
+}
+
+fn paths(log: &Log) -> Vec<String> {
+    log.lock().unwrap().iter().map(|(path, _)| path.clone()).collect()
+}
+
+fn day(text: &str) -> NaiveDate {
+    text.parse().unwrap()
+}
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{}/tests/fixtures/eia923/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
@@ -37,7 +88,8 @@ fn cooling(plant: u32, system: &str, month: u32, temps: [Option<f64>; 4]) -> Coo
 fn uat_eia923_parse_reads_the_906_920_layout_of_2003_without_schedule_8() {
     let year = eia923::parse(&fixture("f906920_2003.zip")).unwrap();
 
-    // The coal row and plant 99999's state-level increment are dropped; float unit IDs read as text.
+    // The coal row and plant 99999's state-level increment are dropped, float unit IDs read as text,
+    // and unit 3's second row adds its June to the first's.
     assert_eq!(
         year.generation,
         [
@@ -52,7 +104,7 @@ fn uat_eia923_parse_reads_the_906_920_layout_of_2003_without_schedule_8() {
                 46,
                 "3",
                 months([
-                    790_000.0, 790_000.0, 790_000.0, 790_000.0, 790_000.0, 790_000.0, 655_000.0, 641_000.0, 770_000.0, 770_000.0, 770_000.0, 770_000.0
+                    790_000.0, 790_000.0, 790_000.0, 790_000.0, 790_000.0, 791_234.0, 655_000.0, 641_000.0, 770_000.0, 770_000.0, 770_000.0, 770_000.0
                 ])
             ),
         ]
@@ -137,4 +189,86 @@ fn uat_eia923_parse_reads_the_2024_layout_with_blanks_and_without_puerto_rico() 
 fn uat_eia923_parse_fails_on_a_zip_without_a_generation_workbook() {
     let error = eia923::parse(&fixture("../eia/nuc_status.txt")).unwrap_err();
     assert!(format!("{error:#}").contains("zip"), "{error:#}");
+}
+
+#[test]
+fn uat_eia923_parse_check_names_units_the_catalog_lacks() {
+    let units = Units::catalog().unwrap();
+    eia923::parse(&fixture("f923_2024.zip")).unwrap().check(&units).unwrap();
+
+    let year = Year {
+        generation: vec![generation(46, "9", [None; 12])],
+        cooling: Vec::new(),
+    };
+    let error = year.check(&units).unwrap_err();
+    assert!(format!("{error:#}").contains("46 9"), "{error:#}");
+}
+
+const ARCHIVE_2010: &str = "/electricity/data/eia923/archive/xls/f923_2010.zip";
+
+#[tokio::test]
+async fn uat_eia923_fetch_a_recent_year_tries_xls_then_the_archive_and_stores_it_under_its_year() {
+    let zip = fixture("f923_2010.zip");
+    let (base, log) = fake(&[(ARCHIVE_2010, zip.clone())], StatusCode::NOT_FOUND).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let store = RawStore::open(tmp.path()).unwrap();
+    let mut fetcher = Fetcher::new(config(base), store.clone()).unwrap();
+
+    // In 2011, EIA may not have archived 2010 yet, so `xls/` comes first.
+    let summary = eia923::fetch(&mut fetcher, 2010, 2011).await.unwrap();
+
+    assert_eq!(
+        summary,
+        Summary {
+            stored: 1,
+            missing: 1,
+            ..Summary::default()
+        }
+    );
+    assert_eq!(paths(&log), ["/electricity/data/eia923/xls/f923_2010.zip", ARCHIVE_2010]);
+    assert!(log.lock().unwrap().iter().all(|(_, agent)| agent == fetch::USER_AGENT));
+    let latest = store.latest(Series::Eia923).unwrap();
+    let record = &latest[&day("2010-01-01")];
+    assert_eq!((record.source, record.url.ends_with(ARCHIVE_2010)), (Source::Eia, true));
+    assert_eq!(store.get(record.sha256.as_ref().unwrap()).unwrap(), zip);
+}
+
+#[tokio::test]
+async fn uat_eia923_fetch_an_old_year_goes_to_the_archive_first_under_its_906_920_name() {
+    let (base, log) = fake(&[("/electricity/data/eia923/archive/xls/f906920_2003.zip", fixture("f906920_2003.zip"))], StatusCode::NOT_FOUND).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fetcher = Fetcher::new(config(base), RawStore::open(tmp.path()).unwrap()).unwrap();
+
+    let summary = eia923::fetch(&mut fetcher, 2003, 2026).await.unwrap();
+
+    assert_eq!(summary, Summary { stored: 1, ..Summary::default() });
+    assert_eq!(paths(&log), ["/electricity/data/eia923/archive/xls/f906920_2003.zip"]);
+}
+
+#[tokio::test]
+async fn uat_eia923_fetch_an_unchanged_year_is_recorded_against_its_blob() {
+    let (base, _log) = fake(&[(ARCHIVE_2010, fixture("f923_2010.zip"))], StatusCode::NOT_FOUND).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let store = RawStore::open(tmp.path()).unwrap();
+    let mut fetcher = Fetcher::new(config(base), store.clone()).unwrap();
+
+    eia923::fetch(&mut fetcher, 2010, 2026).await.unwrap();
+    let again = eia923::fetch(&mut fetcher, 2010, 2026).await.unwrap();
+
+    assert_eq!(again, Summary { unchanged: 1, ..Summary::default() });
+    let records = store.records().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].sha256, records[1].sha256);
+}
+
+#[tokio::test]
+async fn uat_eia923_fetch_stops_on_a_403() {
+    let (base, log) = fake(&[], StatusCode::FORBIDDEN).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fetcher = Fetcher::new(config(base), RawStore::open(tmp.path()).unwrap()).unwrap();
+
+    let error = eia923::fetch(&mut fetcher, 2010, 2026).await.unwrap_err();
+
+    assert!(format!("{error:#}").contains("403"), "{error:#}");
+    assert_eq!(paths(&log).len(), 1, "no fallback after a 403");
 }

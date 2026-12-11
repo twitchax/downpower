@@ -45,6 +45,19 @@ pub enum Series {
     NucStatus,
     /// The NRC's scram dataset, every scram since 2011 in one workbook (`scram_dataset`).
     ScramDataset,
+    /// One year of EIA-923 as EIA zips it (`eia923`), dated January 1 of its year.
+    Eia923,
+}
+
+impl Series {
+    /// The site the series is fetched from.
+    #[must_use]
+    pub const fn source(self) -> Source {
+        match self {
+            Self::PowerStatus | Self::EventNotifications | Self::ScramDataset => Source::Nrc,
+            Self::NucStatus | Self::Eia923 => Source::Eia,
+        }
+    }
 }
 
 /// The lowercase hex sha256 of a body's uncompressed bytes, which names its blob.

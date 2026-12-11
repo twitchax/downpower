@@ -503,8 +503,8 @@ Scoped with Aaron for PRD-0010, from a read of EIA-923's files for 2003, 2008 to
       Decision 14 treats the mike-welch CSVs.
     - The backfill runs once. After it, each fetching run fetches the current and previous year's
       files when the newest is 7 or more days old. A year's URL moves from `xls/` to `archive/xls/`
-      when EIA archives it, and EIA re-issues archived years at the same URL, so re-fetching one is an
-      xtask run by hand.
+      when EIA archives it, and EIA re-issues archived years at the same URL, so re-fetching one is
+      `downpower fetch --series eia923` by hand.
 54. **The full-power shortfall.**
     - A full-power month is one in which every day reads 100% or full electrical output.
     - Its shortfall is the unit's output below its own winter rate: the mean MWh per hour over the

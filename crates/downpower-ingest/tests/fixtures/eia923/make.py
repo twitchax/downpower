@@ -83,6 +83,8 @@ write("f906920_2003.zip", [
             old_row(3.0, None, "Barry", "ST", "BIT", [100.0] * 12, 2003),
             old_row(46.0, 2.0, "Browns Ferry", "ST", "NUC", BF2_2003, 2003),
             old_row(46.0, 3.0, "Browns Ferry", "ST", "NUC", BF3_2003, 2003),
+            # EIA sometimes splits a unit's month across two rows (plant 6122, June 2004).
+            old_row(46.0, 3.0, "Browns Ferry", "ST", "NUC", [None] * 5 + [1234.0] + [None] * 6, 2003),
             old_row(99999.0, 1.0, "State-Fuel Level Increment", "ST", "NUC", [0.0] * 12, 2003),
         ]),
         ("Page 2 Stocks Data", [["Plant ID"], [46.0]]),
