@@ -496,9 +496,11 @@ Scoped with Aaron for PRD-0010, from a read of EIA-923's files for 2003, 2008 to
     - Page 1's nuclear rows carry a unit ID from 2003, and each (plant, unit ID) pair equals a
       (`eia_plant`, `eia_generator`) pair in `catalog/units.csv` for all 107 units. 2001 and 2002
       count only if they carry one too.
-    - The zips go into the raw store like `NUC_STATUS` (Decision 15). PUDL's cleaned per-unit file is
-      a one-off cross-check in the PRD's log, never a source, as Decision 14 treats the mike-welch
-      CSVs.
+    - The zips go into the raw store like `NUC_STATUS` (Decision 15), every body kept: about 350 MB
+      for 2003–2024 and a new body about monthly. If the volume runs short, old bodies get pruned, or
+      the extracted rows are kept with the source cited and the zips deleted.
+    - PUDL's cleaned per-unit file is a one-off cross-check in the PRD's log, never a source, as
+      Decision 14 treats the mike-welch CSVs.
     - The backfill runs once. After it, each fetching run fetches the current and previous year's
       files when the newest is 7 or more days old. A year's URL moves from `xls/` to `archive/xls/`
       when EIA archives it, and EIA re-issues archived years at the same URL, so re-fetching one is an
