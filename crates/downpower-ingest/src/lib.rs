@@ -1,4 +1,4 @@
-//! Everything between a source and the database: the polite NRC fetcher, EIA's `NUC_STATUS`, the
+//! Everything between a source and the database: the polite NRC fetcher, EIA's `NUC_STATUS` and EIA-923 zips, the
 //! raw store that keeps every fetched page as the record (DESIGN.md Decisions 10, 11 and 15), the
 //! page parsers, the unit spine, and the ledger they build. There is no database here, since the server owns that, so these tests stay fast.
 
@@ -8,6 +8,7 @@ pub mod capacity;
 pub mod chunks;
 pub mod cooling;
 pub mod eia;
+pub mod eia923;
 pub mod environment;
 pub mod episodes;
 pub mod events;
