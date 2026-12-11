@@ -507,6 +507,10 @@ live ledger (`.prds/PRD-0009.log.md`).
   a process group with a mounted volume one machine on its first deploy (`--ha` adds spares only
   to groups without volumes), and later deploys keep the count; `fly scale count 1` pins it.
   fly.toml has no count of its own.
+- **Gotcha: Fly's remote builder can die mid-build.** On 2026-12-10 it went silent compiling
+  SurrealDB and dropped after an hour, releasing nothing. CI's Docker job pushes every main commit,
+  smoke-tested, to the public `ghcr.io/twitchax/downpower:sha-<sha>`, so `fly deploy --image
+  ghcr.io/twitchax/downpower:sha-<sha>` deploys the same build without one (PRD-0009.log.md).
 - **Gotcha: SurrealKV sizes its memory from the host.**
   - With the defaults, the smoke run on a 256 GB box logged a 4 GiB max memtable and a ~122 GiB block
     cache. On the 1 GB Fly VM that is an OOM waiting for the first bulk ingest.
