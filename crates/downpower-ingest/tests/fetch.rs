@@ -20,6 +20,19 @@ use downpower_ingest::raw::RawStore;
 /// Every request the fake saw: when, which path, and the User-Agent.
 type Log = Arc<Mutex<Vec<(Instant, String, String)>>>;
 
+/// The pacing interval the tests' fetchers run at.
+const INTERVAL: Duration = Duration::from_millis(100);
+
+/// Asserts that no request reached the fake before its paced slot: the pacer starts request `k` at
+/// least `k` intervals after `start`, and an arrival can only trail its start. Gaps between arrivals
+/// prove nothing, since a late first arrival (a new connection under load) shortens the next gap.
+fn assert_paced(start: Instant, log: &[(Instant, String, String)]) {
+    for (k, (at, path, _)) in log.iter().enumerate() {
+        let slot = INTERVAL * u32::try_from(k).unwrap();
+        assert!(*at - start >= slot, "request {k} ({path}) arrived {:?} after the start, before its slot at {slot:?}", *at - start);
+    }
+}
+
 fn page(date: &str) -> String {
     format!("<!DOCTYPE html><html><body><h1>{date}</h1><table></table></body></html>")
 }
@@ -52,7 +65,7 @@ async fn fake(respond: fn(&str, usize) -> Response) -> (String, Log) {
 fn config(base_url: String) -> Config {
     Config {
         base_url,
-        interval: Duration::from_millis(100),
+        interval: INTERVAL,
         backoff: Duration::from_millis(10),
         max_backoff: Duration::from_millis(50),
         attempts: 3,
@@ -79,6 +92,7 @@ async fn uat_fetch_polite_paces_retries_and_resumes() {
     let (base, log) = fake(scripted).await;
     let tmp = tempfile::tempdir().unwrap();
     let store = RawStore::open(tmp.path()).unwrap();
+    let start = Instant::now();
 
     let summary = Fetcher::new(config(base.clone()), store.clone())
         .unwrap()
@@ -99,10 +113,7 @@ async fn uat_fetch_polite_paces_retries_and_resumes() {
     let paths: Vec<_> = hits.iter().map(|(_, path, _)| &path[path.len() - 10..]).collect();
     assert_eq!(paths, ["19990101ps", "19990102ps", "19990102ps", "19990103ps", "19990104ps", "19990104ps"]);
     assert!(hits.iter().all(|(_, _, agent)| agent == fetch::USER_AGENT));
-    for pair in hits.windows(2) {
-        // The pacer spaces request starts 100 ms apart; the slack covers loopback scheduling only.
-        assert!(pair[1].0 - pair[0].0 >= Duration::from_millis(90), "requests {:?} apart", pair[1].0 - pair[0].0);
-    }
+    assert_paced(start, &hits);
 
     let records = store.records().unwrap();
     let statuses: Vec<_> = records.iter().map(|record| (record.date.to_string(), record.status)).collect();
@@ -259,6 +270,7 @@ async fn fetch_a_dataset_is_one_file_paced_with_the_pages_and_recorded_against_i
     let tmp = tempfile::tempdir().unwrap();
     let store = RawStore::open(tmp.path()).unwrap();
     let mut fetcher = Fetcher::new(config(base), store.clone()).unwrap();
+    let start = Instant::now();
 
     let first = fetcher.file(Series::ScramDataset, scram_dataset::PATH, day("2026-11-18")).await.unwrap();
     let second = fetcher.file(Series::ScramDataset, scram_dataset::PATH, day("2026-11-25")).await.unwrap();
@@ -269,8 +281,7 @@ async fn fetch_a_dataset_is_one_file_paced_with_the_pages_and_recorded_against_i
     let log = log.lock().unwrap();
     assert_eq!(log.len(), 3);
     assert!(log.iter().all(|(_, path, agent)| path == scram_dataset::PATH && agent == fetch::USER_AGENT));
-    // The fake stamps arrivals, which jitter around the paced starts, as the pacing test allows.
-    assert!(log.windows(2).all(|pair| pair[1].0 - pair[0].0 >= Duration::from_millis(90)), "{log:?}");
+    assert_paced(start, &log);
     let records = store.records().unwrap();
     assert_eq!(records.iter().map(|record| record.date).collect::<Vec<_>>(), [day("2026-11-18"), day("2026-11-25")]);
     assert_eq!(records[0].sha256, records[1].sha256);
