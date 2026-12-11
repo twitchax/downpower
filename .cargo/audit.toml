@@ -7,7 +7,8 @@ ignore = [
     # ed25519-dalek) arrive only through jsonwebtoken, which SurrealDB uses to verify tokens on its
     # network sign-in path. downpower embeds the store (kv-surrealkv) and never signs in, so no key
     # or token reaches any of them. Drop each once surrealdb-core ships a jsonwebtoken on rsa >= 0.10,
-    # crypto-bigint >= 0.7.6 and curve25519-dalek >= 5.1 (surrealdb 4.1 moves to jsonwebtoken 11).
+    # crypto-bigint >= 0.7.6 and curve25519-dalek >= 5.1; jsonwebtoken 11, in surrealdb 4.1, still
+    # carries all three.
     "RUSTSEC-2023-0071",
     "RUSTSEC-2026-0387",
     "RUSTSEC-2026-0620",
