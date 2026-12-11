@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context as _, ensure};
-use chrono::{DateTime, Days, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, Datelike as _, Days, NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SerdeWrapper;
 
@@ -39,6 +39,10 @@ const NUC_STATUS_AGE: TimeDelta = TimeDelta::days(7);
 /// 2025-05-13, so a weekly look is plenty (DESIGN.md Decision 33).
 const SCRAM_DATASET_AGE: TimeDelta = TimeDelta::days(7);
 
+/// How old the newest EIA-923 fetch may get before a run fetches the current and previous years
+/// again. EIA revises them monthly (DESIGN.md Decision 53).
+const EIA923_AGE: TimeDelta = TimeDelta::days(7);
+
 /// How far behind the newest page past its hold a run looks for pages it hasn't settled, which
 /// catches up after downtime.
 const CATCH_UP: Days = Days::new(60);
@@ -56,15 +60,21 @@ const fn refetched(report: Report) -> Days {
 #[derive(Debug, Clone)]
 pub struct Sources {
     pub nrc: Config,
+    /// eia.gov, for EIA-923's zips.
+    pub eia923: Config,
     pub nuc_status_url: String,
 }
 
 impl Sources {
-    /// nrc.gov at the promised rate, and EIA's bulk file.
+    /// nrc.gov at the promised rate, eia.gov at the same rate, and EIA's bulk file.
     #[must_use]
     pub fn live() -> Self {
         Self {
             nrc: Config::nrc(),
+            eia923: Config {
+                base_url: eia923::BASE_URL.to_owned(),
+                ..Config::nrc()
+            },
             nuc_status_url: eia::NUC_STATUS_URL.to_owned(),
         }
     }
@@ -89,6 +99,9 @@ pub struct Run {
     /// The last day a scram dataset fetched this run covers.
     #[serde(default)]
     pub scram_dataset: Option<NaiveDate>,
+    /// What the weekly EIA-923 fetch did; `None` when the run didn't fetch it.
+    #[serde(default)]
+    pub eia923: Option<Summary>,
     /// The table a rebuild made current or an update wrote into.
     pub rebuilt: Option<String>,
     /// What went wrong. A failed fetch still lets the rebuild run over what the store holds.
@@ -119,6 +132,7 @@ pub async fn run_once(store: &Store, data_dir: &Path, sources: Option<&Sources>,
         events: None,
         nuc_status: None,
         scram_dataset: None,
+        eia923: None,
         rebuilt: None,
         errors: Vec::new(),
     };
@@ -136,7 +150,8 @@ pub async fn run_once(store: &Store, data_dir: &Path, sources: Option<&Sources>,
 }
 
 /// Decision 12's fetches: the status and Event Notification pages [`fetch_report`] names, and a
-/// `NUC_STATUS` and the scram dataset once the stored copy is a week old.
+/// `NUC_STATUS`, the scram dataset and EIA-923's current and previous years once the stored copy
+/// is a week old.
 async fn fetch(data_dir: &Path, sources: &Sources, today: NaiveDate, run: &mut Run) -> anyhow::Result<()> {
     let raw = RawStore::open(data_dir)?;
     let mut fetcher = Fetcher::new(sources.nrc.clone(), raw.clone())?;
@@ -149,6 +164,16 @@ async fn fetch(data_dir: &Path, sources: &Sources, today: NaiveDate, run: &mut R
     let newest_dataset = raw.latest(Series::ScramDataset)?.into_values().map(|record| record.fetched_at).max();
     if newest_dataset.is_none_or(|fetched_at| Utc::now() - fetched_at >= SCRAM_DATASET_AGE) {
         run.scram_dataset = Some(fetch_scram_dataset(&mut fetcher, &raw, today).await?);
+    }
+    let newest_eia923 = raw.records()?.into_iter().filter(|record| record.series == Series::Eia923).map(|record| record.fetched_at).max();
+    if newest_eia923.is_none_or(|fetched_at| Utc::now() - fetched_at >= EIA923_AGE) {
+        let mut fetcher = Fetcher::new(sources.eia923.clone(), raw.clone())?;
+        let units = Units::catalog()?;
+        let mut summary = Summary::default();
+        for year in [today.year() - 1, today.year()] {
+            summary += fetch_eia923(&mut fetcher, &raw, &units, year, today.year()).await?;
+        }
+        run.eia923 = Some(summary);
     }
     Ok(())
 }

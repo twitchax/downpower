@@ -12,11 +12,11 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use chrono::{Days, NaiveDate, Utc};
+use chrono::{Datelike, Days, NaiveDate, TimeDelta, Utc};
 use pretty_assertions::assert_eq;
 
-use downpower_ingest::fetch::Config;
-use downpower_ingest::raw::{RawStore, Record, Series, Source};
+use downpower_ingest::fetch::{Config, Summary};
+use downpower_ingest::raw::{Hash, RawStore, Record, Series, Source};
 use downpower_ingest::scram_dataset;
 use downpower_server::daily::{self, Sources};
 use downpower_server::tests::{block_on, fixture, raw_store};
@@ -71,16 +71,33 @@ async fn fake(status: StatusCode) -> (String, Arc<Mutex<Vec<String>>>) {
 }
 
 fn sources(base: &str) -> Sources {
+    let config = Config {
+        base_url: base.to_owned(),
+        interval: Duration::from_millis(1),
+        backoff: Duration::from_millis(1),
+        max_backoff: Duration::from_millis(1),
+        attempts: 1,
+    };
     Sources {
-        nrc: Config {
-            base_url: base.to_owned(),
-            interval: Duration::from_millis(1),
-            backoff: Duration::from_millis(1),
-            max_backoff: Duration::from_millis(1),
-            attempts: 1,
-        },
+        nrc: config.clone(),
+        eia923: config,
         nuc_status_url: format!("{base}/opendata/bulk/NUC_STATUS.zip"),
     }
+}
+
+/// The fake site, with EIA-923's 2024 fixture as the previous year's zip, already archived, and as
+/// the current year's under `xls/`.
+fn eia923_site(current_year: i32) -> impl Fn(&str) -> Response + Clone + Send + Sync + 'static {
+    let site = site();
+    let zip = fixture("eia923/f923_2024.zip");
+    let previous = format!("/electricity/data/eia923/archive/xls/f923_{}.zip", current_year - 1);
+    let current = format!("/electricity/data/eia923/xls/f923_{current_year}.zip");
+    move |path: &str| if path == previous || path == current { zip.clone().into_response() } else { site(path) }
+}
+
+/// The EIA-923 paths requested, in order.
+fn eia923_paths(paths: &Mutex<Vec<String>>) -> Vec<String> {
+    paths.lock().unwrap().iter().filter(|path| path.contains("/eia923/")).cloned().collect()
 }
 
 fn status_paths(paths: &Mutex<Vec<String>>) -> Vec<String> {
@@ -137,6 +154,99 @@ fn daily_a_run_fetches_rebuilds_and_records_itself() {
         assert_eq!(raw.latest(Series::NucStatus).unwrap().len(), 1);
         assert_eq!(raw.latest(Series::ScramDataset).unwrap().len(), 1);
         assert!(raw.latest(Series::PowerStatus).unwrap().contains_key(&(today - Days::new(28))));
+    });
+}
+
+#[test]
+fn uat_eia923_fetch_a_daily_run_fetches_the_current_and_previous_years_then_waits_a_week() {
+    block_on(async {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = db::open(tmp.path()).await.unwrap();
+        let today = Utc::now().date_naive();
+        let year = today.year();
+        let (base, paths) = serve(eia923_site(year)).await;
+
+        let first = daily::run_once(&store, tmp.path(), Some(&sources(&base)), today).await;
+        let fetched_first = eia923_paths(&paths);
+        paths.lock().unwrap().clear();
+        let second = daily::run_once(&store, tmp.path(), Some(&sources(&base)), today).await;
+
+        assert_eq!(first.errors, Vec::<String>::new());
+        // The previous year isn't under xls/ any more, so it comes from the archive.
+        assert_eq!(
+            first.eia923,
+            Some(Summary {
+                stored: 2,
+                missing: 1,
+                ..Summary::default()
+            })
+        );
+        assert_eq!(
+            fetched_first,
+            [
+                format!("/electricity/data/eia923/xls/f923_{}.zip", year - 1),
+                format!("/electricity/data/eia923/archive/xls/f923_{}.zip", year - 1),
+                format!("/electricity/data/eia923/xls/f923_{year}.zip"),
+            ]
+        );
+        let raw = RawStore::open(tmp.path()).unwrap();
+        let stored = raw.latest(Series::Eia923).unwrap();
+        assert_eq!(stored.keys().map(Datelike::year).collect::<Vec<_>>(), [year - 1, year]);
+        assert!(stored.values().all(|record| record.source == Source::Eia && record.sha256.is_some()));
+        // The status page reads the run's EIA-923 fetch.
+        let shown: downpower_app::status::Run = serde_json::from_value(serde_json::to_value(&first).unwrap()).unwrap();
+        assert_eq!(shown.eia923.map(|fetched| (fetched.stored, fetched.missing)), Some((2, 1)));
+
+        assert_eq!(second.errors, Vec::<String>::new());
+        assert_eq!(second.eia923, None);
+        assert_eq!(eia923_paths(&paths), Vec::<String>::new());
+    });
+}
+
+#[test]
+fn uat_eia923_fetch_a_daily_run_a_week_on_records_unchanged_years_against_their_blob() {
+    block_on(async {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = db::open(tmp.path()).await.unwrap();
+        let today = Utc::now().date_naive();
+        let raw = RawStore::open(tmp.path()).unwrap();
+        let zip = fixture("eia923/f923_2024.zip");
+        let week_ago = Utc::now() - TimeDelta::days(7);
+        for year in [today.year() - 1, today.year()] {
+            raw.append(&Record {
+                source: Source::Eia,
+                series: Series::Eia923,
+                date: NaiveDate::from_ymd_opt(year, 1, 1).unwrap(),
+                url: String::new(),
+                status: 200,
+                captured_at: week_ago,
+                fetched_at: week_ago,
+                sha256: Some(raw.put(&zip).unwrap()),
+                len: Some(zip.len() as u64),
+            })
+            .unwrap();
+        }
+        let (base, _) = serve(eia923_site(today.year())).await;
+
+        let run = daily::run_once(&store, tmp.path(), Some(&sources(&base)), today).await;
+
+        assert_eq!(run.errors, Vec::<String>::new());
+        assert_eq!(
+            run.eia923,
+            Some(Summary {
+                unchanged: 2,
+                missing: 1,
+                ..Summary::default()
+            })
+        );
+        let bodies: Vec<_> = raw
+            .records()
+            .unwrap()
+            .into_iter()
+            .filter(|record| record.series == Series::Eia923)
+            .filter_map(|record| record.sha256)
+            .collect();
+        assert_eq!(bodies, vec![Hash::of(&zip); 4]);
     });
 }
 

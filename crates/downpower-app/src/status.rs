@@ -81,6 +81,9 @@ pub struct Run {
     /// Runs before PRD-0003 T-008 don't have it.
     #[serde(default)]
     pub scram_dataset: Option<NaiveDate>,
+    /// Runs before PRD-0010 T-002 don't have it.
+    #[serde(default)]
+    pub eia923: Option<Fetched>,
     pub rebuilt: Option<String>,
     pub errors: Vec<String>,
 }
@@ -369,6 +372,7 @@ fn Runs(runs: Vec<Run>) -> impl IntoView {
                         {fetched("status pages", run.status)} " · " {fetched("event reports", run.events)}
                         {run.nuc_status.map(|end| format!(" · NUC_STATUS through {end}"))}
                         {run.scram_dataset.map(|end| format!(" · scram dataset through {end}"))}
+                        {run.eia923.map(|eia923| format!(" · {}", fetched("EIA-923", Some(eia923))))}
                         {if run.rebuilt.is_some() { " · rebuilt" } else { " · ledger unchanged" }}
                     </span>
                     {failed.then(|| view! { <span class="errors">{errors}</span> })}
