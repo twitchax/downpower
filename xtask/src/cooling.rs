@@ -23,7 +23,8 @@ use crate::eia860::{member, text};
 pub const YEARS: [i32; 4] = [2025, 2020, 2016, 2012];
 
 /// Each unit's row from the newest of `years` whose files, `eia860{year}.zip` in `dir`, link it,
-/// keeping the reviewed columns (water body, water type, note) of its row in `existing`. Also
+/// keeping the reviewed columns (water body, water type, note, EIA-923 cooling ID) of its row in
+/// `existing`. Also
 /// returns what the reviewer should look at: where EIA's water type differs from the kept one.
 ///
 /// # Errors
@@ -49,6 +50,7 @@ pub fn build(dir: &Path, years: &[i32], units: &Units, existing: &[CsvRow]) -> a
             docket: unit.docket.as_str().to_owned(),
             name: unit.name.clone(),
             cooling_ids: systems.keys().copied().collect::<Vec<_>>().join(" "),
+            eia923_cooling_id: String::new(),
             types: types.into_iter().collect::<Vec<_>>().join("+"),
             water_type: water_type.clone(),
             water_source: distinct(systems.values().map(|system| system.source.as_str())).join("; "),
@@ -63,6 +65,7 @@ pub fn build(dir: &Path, years: &[i32], units: &Units, existing: &[CsvRow]) -> a
             row.water_type.clone_from(&old.water_type);
             row.water_body.clone_from(&old.water_body);
             row.note.clone_from(&old.note);
+            row.eia923_cooling_id.clone_from(&old.eia923_cooling_id);
         }
         rows.push(row);
     }
@@ -528,6 +531,7 @@ mod tests {
             docket: docket.to_owned(),
             name: name.to_owned(),
             cooling_ids: cooling_ids.to_owned(),
+            eia923_cooling_id: String::new(),
             types: types.to_owned(),
             water_type: "FR".to_owned(),
             water_source: water_source.to_owned(),
@@ -563,6 +567,7 @@ mod tests {
         let mut reviewed = row("05000259", "Browns Ferry 1", "SITE", "OF+OT", "Tennessee River", 2012);
         reviewed.water_body = "Tennessee River (Wheeler Reservoir)".to_owned();
         reviewed.note = "OT is the helper towers".to_owned();
+        reviewed.eia923_cooling_id = "PLANT2".to_owned();
         let mut kewaunee = row("05000305", "Kewaunee", "CW", "ON", "Lake Michigan", 2012);
         kewaunee.water_type = "SA".to_owned();
         kewaunee.water_body = "Lake Michigan".to_owned();
@@ -572,6 +577,7 @@ mod tests {
         let mut expected = row("05000259", "Browns Ferry 1", "SITE", "ON+OT", "Tennessee River", 2025);
         expected.water_body = "Tennessee River (Wheeler Reservoir)".to_owned();
         expected.note = "OT is the helper towers".to_owned();
+        expected.eia923_cooling_id = "PLANT2".to_owned();
         assert_eq!(rows[0], expected);
         assert_eq!((rows[2].water_type.as_str(), rows[2].water_body.as_str()), ("SA", "Lake Michigan"));
         assert_eq!(review, vec!["Kewaunee: EIA's water type is FR; the row keeps SA".to_owned()]);

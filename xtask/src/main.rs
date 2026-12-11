@@ -27,6 +27,7 @@ mod events;
 mod ffd;
 mod finding;
 mod oracle;
+mod schedule_8d;
 mod scrams;
 mod triggers;
 
@@ -75,11 +76,17 @@ enum Command {
     /// Rewrites catalog/cooling.csv, each unit's cooling systems, from EIA-860 zips in `dir`:
     /// eia8602012.zip, eia8602016.zip, eia8602020.zip and eia8602025.zip, from
     /// <https://www.eia.gov/electricity/data/eia860/>. Keeps each row's reviewed columns (water
-    /// body, water type, note); a new row's water body is blank until reviewed.
+    /// body, water type, note, EIA-923 cooling ID); a new row's water body is blank until reviewed.
     Cooling {
         /// The directory holding the zips.
         dir: PathBuf,
     },
+    /// Prints how each generating unit's cooling joins each stored year of EIA-923's Schedule 8D:
+    /// the units that join no system, with the systems their plant files, and the units whose
+    /// systems leave the intake temperature blank. For reviewing catalog/cooling.csv's
+    /// `eia923_cooling_id`.
+    #[command(name = "schedule-8d")]
+    Schedule8d,
     /// Compares the stored 1999–2016 status pages with the CSVs in a clone of
     /// github.com/mike-welch/NRC_Power_Reactor_Status_Reports (DESIGN.md Decision 14), and prints
     /// the agreement rates. The clone stays out of the repo: it has no license.
@@ -142,6 +149,7 @@ fn main() -> anyhow::Result<()> {
         Command::Eia => eia(&cli.data_dir),
         Command::Capacity { dir } => capacity::run(&dir, Path::new(CAPACITY)),
         Command::Cooling { dir } => cooling::run(&dir, Path::new(COOLING)),
+        Command::Schedule8d => schedule_8d::run(&cli.data_dir),
         Command::Crosscheck { dir } => crosscheck::run(&cli.data_dir, &dir),
         Command::Events => events::run(&cli.data_dir),
         Command::Oracle => oracle::run(&cli.data_dir),

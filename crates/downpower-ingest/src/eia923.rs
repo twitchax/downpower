@@ -7,16 +7,16 @@
 //! cell, and a column by its name with everything but letters and digits dropped.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read as _};
 use std::path::Path;
 
 use anyhow::{Context as _, bail, ensure};
 use calamine::{Data, Range, Reader as _, open_workbook_auto_from_rs};
-use chrono::NaiveDate;
+use chrono::{Datelike as _, NaiveDate};
 
 use crate::fetch::{Fetcher, Summary};
-use crate::raw::Series;
+use crate::raw::{Hash, RawStore, Series};
 use crate::units::{EiaGenerator, Units};
 use crate::{Res, Void};
 
@@ -331,6 +331,24 @@ impl Year {
 /// When `year` is out of chrono's range.
 pub fn date(year: i32) -> Res<NaiveDate> {
     NaiveDate::from_ymd_opt(year, 1, 1).with_context(|| format!("year {year}"))
+}
+
+/// Each year's newest stored zip in `raw`, by its hash. A year's newest record may be a 404 (a
+/// try at the folder the file has left), so a year keeps the newest record that has a body.
+///
+/// # Errors
+///
+/// When the manifest can't be read.
+pub fn stored(raw: &RawStore) -> Res<BTreeMap<i32, Hash>> {
+    let mut years = BTreeMap::new();
+    for record in raw.records()? {
+        if record.series == Series::Eia923
+            && let Some(hash) = record.sha256
+        {
+            years.insert(record.date.year(), hash);
+        }
+    }
+    Ok(years)
 }
 
 /// The zip's path on eia.gov. EIA-906/920 files cover the years before 2008.

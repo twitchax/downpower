@@ -4,19 +4,19 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode, Uri, header::USER_AGENT};
 use axum::response::IntoResponse;
-use chrono::NaiveDate;
+use chrono::{NaiveDate, Utc};
 use pretty_assertions::assert_eq;
 
 use downpower_ingest::eia923::{self, Cooling, Generation, Year};
 use downpower_ingest::fetch::{self, Config, Fetcher, Summary};
-use downpower_ingest::raw::{RawStore, Series, Source};
+use downpower_ingest::raw::{Hash, RawStore, Record, Series, Source};
 use downpower_ingest::units::Units;
 
 /// Every request the fake saw: the path and the User-Agent.
@@ -202,6 +202,34 @@ fn uat_eia923_parse_check_names_units_the_catalog_lacks() {
     };
     let error = year.check(&units).unwrap_err();
     assert!(format!("{error:#}").contains("46 9"), "{error:#}");
+}
+
+#[test]
+fn eia923_stored_takes_each_years_newest_body_past_a_later_404() {
+    let tmp = tempfile::tempdir().unwrap();
+    let raw = RawStore::open(tmp.path()).unwrap();
+    let record = |series, year, body: Option<&[u8]>| Record {
+        source: Source::Eia,
+        series,
+        date: eia923::date(year).unwrap(),
+        url: String::new(),
+        status: if body.is_some() { 200 } else { 404 },
+        captured_at: Utc::now(),
+        fetched_at: Utc::now(),
+        sha256: body.map(|body| raw.put(body).unwrap()),
+        len: body.map(|body| body.len() as u64),
+    };
+    for (series, year, body) in [
+        (Series::Eia923, 2010, Some(b"old".as_slice())),
+        (Series::Eia923, 2010, Some(b"new")),
+        (Series::Eia923, 2010, None),
+        (Series::Eia923, 2011, None),
+        (Series::NucStatus, 2012, Some(b"other")),
+    ] {
+        raw.append(&record(series, year, body)).unwrap();
+    }
+
+    assert_eq!(eia923::stored(&raw).unwrap(), BTreeMap::from([(2010, Hash::of(b"new"))]));
 }
 
 const ARCHIVE_2010: &str = "/electricity/data/eia923/archive/xls/f923_2010.zip";

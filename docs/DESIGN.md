@@ -516,8 +516,10 @@ Scoped with Aaron for PRD-0010, from a read of EIA-923's files for 2003, 2008 to
 55. **Schedule 8D's monthly cooling-water temperatures, from 2010.** Intake and discharge, average
     and maximum, in °F; 2008 and 2009 report one annual peak per season and are left out, as are
     flows and chlorine. A unit's cooling system joins by the catalog's cooling ID, then the plant's
-    `PLANT` row, then a reviewed `eia923_cooling_id` in `catalog/cooling.csv` (Robinson files `2`
-    against EIA-860's `1`).
+    `PLANT` row, then a reviewed `eia923_cooling_id` in `catalog/cooling.csv` (Seabrook files `1`
+    against EIA-860's `001`, and Vogtle `1-2` and `3-4` from 2025). `cargo xtask schedule-8d`
+    prints, per year, the units that join nothing and those whose systems leave the temperatures
+    blank.
 56. **`/environment` gains the shortfall:** by month of the year, one line per cooling group; against
     intake temperature, one dot per unit-month from 2010; and a column in the unit table. The range
     applies to both figures; the layer and the cause filter don't.
