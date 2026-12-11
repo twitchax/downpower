@@ -215,7 +215,7 @@ Decisions 10, 12 and 13 were revised later on 2026-11-12, after the nrc.gov 403 
       energy against its net capacity. Turbine, administrative and uprate limits still count.
     - The heat efficiency loss ("the slope") probably never appears in the NRC column (see "Still
       open"). It is measured separately, as the monthly gap between actual EIA-923 generation and
-      the generation implied by reported power.
+      the generation implied by reported power: the full-power shortfall (Decision 54).
 
 ### Views
 
@@ -241,7 +241,7 @@ Decisions 10, 12 and 13 were revised later on 2026-11-12, after the nrc.gov 403 
       in CI: a test asserts every finding's state still parses. They are compiled into the app
       (Decision 44), not loaded into Surreal.
     - `cargo xtask finding` writes a stub (Decision 46), not a dev-only button.
-26. **Sequence** (revised 2026-11-16).
+26. **Sequence** (revised 2026-11-16 and 2026-12-11).
     - **PRD-0002:** the status-report ledger as a deployed vertical slice.
     - **PRD-0003:** Event Notifications ingest: every category parsed, the 28-day hold, `See EN#`
       resolution and both scram cross-checks (Decisions 28–33).
@@ -251,9 +251,9 @@ Decisions 10, 12 and 13 were revised later on 2026-11-12, after the nrc.gov 403 
     - **PRD-0006:** fleet trends from the ledger alone (added 2026-11-18): loss as a share of net
       capacity by year and month of the year, refueling outage length, and scrams per 100
       operating unit-years.
-    - **Then the joins, in order:** EIA-860 cooling type and water body (PRD-0009, Decisions 48–51), then NOAA hourly weather
-      (wet-bulb), then EIA-923 generation, then EIA-923 Schedule 8D, then USGS intake temperature,
-      then EIA-930.
+    - **Then the joins, in order:** EIA-860 cooling type and water body (PRD-0009, Decisions 48–51),
+      then EIA-923 generation and Schedule 8D's cooling-water temperatures (PRD-0010, Decisions
+      52–56), then NOAA hourly weather (wet-bulb), then USGS intake temperature, then EIA-930.
 27. **Domain: `downpower.twitchax.com`.** DNS is on Cloudflare. A domain of its own only if the
     announcement earns one. Live 2026-11-14: DNS-only A and AAAA records for the app's shared IPv4
     and dedicated IPv6, so Fly terminates TLS with its own Let's Encrypt certificate.
@@ -481,13 +481,53 @@ live ledger (`.prds/PRD-0009.log.md`).
     - Cooling shows nowhere else until a finding needs it.
     - One finding ships with it, measured on production after the deploy (Decision 47).
 
+## Decisions (settled 2026-12-11)
+
+Scoped with Aaron for PRD-0010, from a read of EIA-923's files for 2003, 2008 to 2011, 2013 and
+2024.
+
+### Generation and cooling water
+
+52. **EIA-923 generation comes before the weather join** (revising Decision 26's order). It measures
+    the heat efficiency loss the NRC column can't see, from one source, and it settles whether the
+    column is thermal (see "Still open"): if full-power summer months produce less than full-power
+    winter ones, it is.
+53. **EIA's own annual zips are the source, from 2003.**
+    - Page 1's nuclear rows carry a unit ID from 2003, and each (plant, unit ID) pair equals a
+      (`eia_plant`, `eia_generator`) pair in `catalog/units.csv` for all 107 units. 2001 and 2002
+      count only if they carry one too.
+    - The zips go into the raw store like `NUC_STATUS` (Decision 15). PUDL's cleaned per-unit file is
+      a one-off cross-check in the PRD's log, never a source, as Decision 14 treats the mike-welch
+      CSVs.
+    - The backfill runs once. After it, each fetching run fetches the current and previous year's
+      files when the newest is 7 or more days old. A year's URL moves from `xls/` to `archive/xls/`
+      when EIA archives it, and EIA re-issues archived years at the same URL, so re-fetching one is an
+      xtask run by hand.
+54. **The full-power shortfall.**
+    - A full-power month is one in which every day reads 100% or full electrical output.
+    - Its shortfall is the unit's output below its own winter rate: the mean MWh per hour over the
+      full-power December, January and February months of the same fuel cycle. Cycles run between
+      refueling outages, so an uprate never straddles a baseline. A cycle with no full-power winter
+      month is excluded, and the page counts the exclusions.
+    - It is shown as a share of winter output and in GWh, and it never adds to reported power
+      reduction (Decision 22).
+55. **Schedule 8D's monthly cooling-water temperatures, from 2010.** Intake and discharge, average
+    and maximum, in °F; 2008 and 2009 report one annual peak per season and are left out, as are
+    flows and chlorine. A unit's cooling system joins by the catalog's cooling ID, then the plant's
+    `PLANT` row, then a reviewed `eia923_cooling_id` in `catalog/cooling.csv` (Robinson files `2`
+    against EIA-860's `1`).
+56. **`/environment` gains the shortfall:** by month of the year, one line per cooling group; against
+    intake temperature, one dot per unit-month from 2010; and a column in the unit table. The range
+    applies to both figures; the layer and the cause filter don't.
+
 ## Still open
 
 - **What the Power column measures.** Waiting on the NRC's reply (Decision 13). Its Data
   Dictionary says only "Power Reactor Operating Capacity for that date (between 0 and 100
   percent)". The evidence points to percent of rated *thermal* power: a 99% unit annotated "100%
   ELECTRICAL CAPABILITY", and `Limited to … 1250 MWe` grid caps appearing below 100%. Decision 22
-  doesn't depend on the answer, but the "slope versus cliff" analysis does.
+  doesn't depend on the answer, but the "slope versus cliff" analysis does. PRD-0010's full-power
+  shortfall answers it from generation data (Decision 52).
 - **A causal FFD analysis** (the staggered difference-in-differences estimator of Decision 4).
   PRD-0005's overlay is descriptive (Decision 38). Whether the data can support more waits on
   what that view shows.
