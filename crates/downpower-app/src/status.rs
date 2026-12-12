@@ -107,7 +107,7 @@ fn when(timestamp: &str) -> String {
 }
 
 /// A count with thousands separators: `1,016,840`.
-fn thousands(count: u64) -> String {
+pub(crate) fn thousands(count: u64) -> String {
     let digits = count.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {

@@ -24,6 +24,7 @@ use crate::filters::{Layers, Range, navigator};
 use crate::findings::FindingsOn;
 use crate::scatter::{self, Dot, Panel, Readout, Scatter};
 use crate::state::ViewState;
+use crate::status::thousands;
 use crate::views::View;
 
 /// A group's CSS classes: its slug with hyphens, and `dashed` for helper towers, the one group that
@@ -362,8 +363,13 @@ fn coverage_line(coverage: Coverage) -> String {
         excluded_cycles,
         disagreements,
     } = coverage;
+    let count = |count: usize, one: &str, many: &str| format!("{} {}", thousands(count as u64), if count == 1 { one } else { many });
     format!(
-        "{months} full-power unit-months counted. Left out: {excluded_months} in {excluded_cycles} fuel cycles without a winter at full power, and {disagreements} whose EIA generation is under half or over one and a half times the unit's capacity."
+        "{} counted. Left out: {} in {} without a winter at full power, and {} whose EIA generation is under half or over one and a half times the unit's capacity.",
+        count(months, "full-power unit-month", "full-power unit-months"),
+        thousands(excluded_months as u64),
+        count(excluded_cycles, "fuel cycle", "fuel cycles"),
+        thousands(disagreements as u64),
     )
 }
 
@@ -919,6 +925,26 @@ mod tests {
             )
         );
         assert_eq!(describe(&series, &point(1, 0, 50.0, -2_000_000)).1[1], "2.0 GWh over its winter");
+    }
+
+    #[test]
+    fn the_coverage_line_counts_what_the_shortfall_takes_and_leaves_out() {
+        let line = |months, excluded_months, excluded_cycles, disagreements| {
+            coverage_line(Coverage {
+                months,
+                excluded_months,
+                excluded_cycles,
+                disagreements,
+            })
+        };
+        assert_eq!(
+            line(14_170, 536, 125, 7),
+            "14,170 full-power unit-months counted. Left out: 536 in 125 fuel cycles without a winter at full power, and 7 whose EIA generation is under half or over one and a half times the unit's capacity."
+        );
+        assert_eq!(
+            line(1, 1, 1, 1),
+            "1 full-power unit-month counted. Left out: 1 in 1 fuel cycle without a winter at full power, and 1 whose EIA generation is under half or over one and a half times the unit's capacity."
+        );
     }
 
     #[test]
