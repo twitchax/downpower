@@ -221,7 +221,10 @@ fn cooling(bytes: &[u8]) -> Res<Vec<Cooling>> {
         ensure!((1..=12).contains(&month), "plant {plant} system {system}: month {month}");
         let mut temps = [None; 4];
         for (slot, &column) in temps.iter_mut().zip(&temperatures) {
-            *slot = value(cell(row, column)).with_context(|| format!("plant {plant} system {system} month {month}"))?;
+            // A plant that didn't measure files 0 °F as often as `.`; no cooling water is that cold.
+            *slot = value(cell(row, column))
+                .with_context(|| format!("plant {plant} system {system} month {month}"))?
+                .filter(|temperature| *temperature != 0.0);
         }
         let [intake_avg_f, intake_max_f, discharge_avg_f, discharge_max_f] = temps;
         systems.push(Cooling {

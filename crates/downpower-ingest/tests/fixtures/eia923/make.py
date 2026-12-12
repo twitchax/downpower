@@ -205,7 +205,9 @@ write("f923_2024.zip", [
          + [MONTHLY_8D_2024,
             d8_2024(7, 46, "SITE", 87, 90, 89, 90),
             d8_2024(7, 6001, "PLANT", ".", ".", ".", "."),
-            d8_2024(7, 869, "PLANT", 75, 81, 95, 99)]),
+            d8_2024(7, 869, "PLANT", 75, 81, 95, 99),
+            # EIA files 0 for a temperature a plant didn't measure.
+            d8_2024(8, 869, "PLANT", 0, 0, 96, 99)]),
         ("File Layout", [["Year"]]),
     ])),
     ("EIA923_Schedules_2_3_4_5_M_12_2024_Final.xlsx", xlsx([

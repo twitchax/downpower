@@ -166,7 +166,8 @@ fn uat_eia923_parse_reads_the_2011_xlsx_layout() {
 fn uat_eia923_parse_reads_the_2024_layout_with_blanks_and_without_puerto_rico() {
     let year = eia923::parse(&fixture("f923_2024.zip")).unwrap();
 
-    // December is `.` (not yet reported), the gas row has unit `.`, and Puerto Rico's sheet is ignored.
+    // December is `.` (not yet reported), the gas row has unit `.`, and Puerto Rico's sheet is
+    // ignored. A temperature of 0 °F is EIA's blank too.
     let mut bf3 = months([
         899_000.0, 385_000.0, 162_000.0, 904_000.0, 914_000.0, 834_000.0, 877_000.0, 875_000.0, 860_000.0, 669_000.0, 905_000.0, 0.0,
     ]);
@@ -181,6 +182,7 @@ fn uat_eia923_parse_reads_the_2024_layout_with_blanks_and_without_puerto_rico() 
             cooling(46, "SITE", 7, [Some(87.0), Some(90.0), Some(89.0), Some(90.0)]),
             cooling(6001, "PLANT", 7, [None; 4]),
             cooling(869, "PLANT", 7, [Some(75.0), Some(81.0), Some(95.0), Some(99.0)]),
+            cooling(869, "PLANT", 8, [None, None, Some(96.0), Some(99.0)]),
         ]
     );
 }
