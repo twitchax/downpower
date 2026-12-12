@@ -130,7 +130,17 @@ pub fn counts(years: &[Year]) -> (Chart, Table) {
             .to_vec(),
         rows,
     };
-    (Chart { columns, top, ticks, marks, readouts }, table)
+    (
+        Chart {
+            columns,
+            bottom: 0.0,
+            top,
+            ticks,
+            marks,
+            readouts,
+        },
+        table,
+    )
 }
 
 /// Drug-related events per 100 operating unit-years, with the rest of the FFD events stacked on
@@ -169,7 +179,17 @@ pub fn rates(years: &[Year]) -> (Chart, Table) {
         head: ["Year", "Unit-years", "Drug-related", "All FFD"].map(str::to_owned).to_vec(),
         rows,
     };
-    (Chart { columns, top, ticks, marks, readouts }, table)
+    (
+        Chart {
+            columns,
+            bottom: 0.0,
+            top,
+            ticks,
+            marks,
+            readouts,
+        },
+        table,
+    )
 }
 
 /// The share of operating unit-years in states where adult use was legal, with the share where
@@ -220,7 +240,17 @@ pub fn shares(years: &[Year]) -> (Chart, Table) {
         head: ["Year", "Unit-years", "Adult use", "Medical"].map(str::to_owned).to_vec(),
         rows,
     };
-    (Chart { columns, top, ticks, marks, readouts }, table)
+    (
+        Chart {
+            columns,
+            bottom: 0.0,
+            top,
+            ticks,
+            marks,
+            readouts,
+        },
+        table,
+    )
 }
 
 /// `events` per 100 unit-years over `days` unit-days, or a dash without exposure.

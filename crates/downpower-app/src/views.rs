@@ -131,7 +131,11 @@ mod tests {
     fn uat_environment_state_the_page_names_its_figures_and_reads_its_parameters() {
         assert_eq!(View::from_path("/environment"), Some(View::Environment));
         let ids: Vec<&str> = View::Environment.figures().iter().map(|figure| figure.id).collect();
-        assert_eq!(ids, ["loss-by-month", "loss-by-year"]);
+        assert_eq!(
+            ids,
+            ["loss-by-month", "loss-by-year", "shortfall-by-month", "shortfall-by-intake"],
+            "new figures append, so a finding's index holds"
+        );
         assert_eq!(View::Environment.reads(), ["from", "to", "layer", "causes", "table"]);
         let others = View::ALL.into_iter().filter(|view| *view != View::Environment);
         assert!(others.into_iter().all(|view| !view.reads().contains(&"causes")), "only /environment counts causes");

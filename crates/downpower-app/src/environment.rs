@@ -9,18 +9,20 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use chrono::Datelike as _;
 use leptos::prelude::*;
 use leptos_router::hooks::use_query_map;
 
 use downpower_core::cooling::Group;
-use downpower_core::environment::{self as series, Cause, Causes, Season, Series, Share, UnitRow, Year};
+use downpower_core::environment::{self as series, Cause, Causes, Coverage, Point, Season, Series, Share, Shortfall, UnitRow, Year};
 use downpower_core::trends::DAYS_PER_YEAR;
 
 use crate::area::{self, WIDTH};
 use crate::bars;
-use crate::chart::{self, Chart, Column, Figure, Line, MIN_UNIT_DAYS, MONTHS, Mark, Table, gwh, one, percent, scale, year_label};
+use crate::chart::{self, Chart, Column, Figure, Line, MIN_UNIT_DAYS, MONTHS, Mark, Table, gwh, one, percent, scale_between, scale_over, tick_label, year_label};
 use crate::filters::{Layers, Range, navigator};
 use crate::findings::FindingsOn;
+use crate::scatter::{self, Dot, Panel, Readout, Scatter};
 use crate::state::ViewState;
 use crate::views::View;
 
@@ -57,10 +59,10 @@ fn end(marks: &mut Vec<Mark>, class: &str, run: Option<(String, bool)>) {
     }
 }
 
-/// One line per group through its columns' centers, in [`Group::ALL`]'s order. A segment into a
-/// partial column is a faded mark of its own, a column without capacity breaks the line, and a
-/// value with no neighbor is a level stroke across its column.
-fn lines(columns: &[Column], values: &[[Option<f64>; 5]], top: f64) -> Vec<Mark> {
+/// One line per group through its columns' centers, in [`Group::ALL`]'s order, on a scale from
+/// `bottom` to `top`. A segment into a partial column is a faded mark of its own, a column without
+/// a value breaks the line, and a value with no neighbor is a level stroke across its column.
+fn lines(columns: &[Column], values: &[[Option<f64>; 5]], bottom: f64, top: f64) -> Vec<Mark> {
     let count = columns.len();
     let partial = |index: usize| columns.get(index).is_some_and(|column| column.partial);
     let mut marks = Vec::new();
@@ -68,7 +70,7 @@ fn lines(columns: &[Column], values: &[[Option<f64>; 5]], top: f64) -> Vec<Mark>
         let class = format!("line {}", class(group));
         let point = |index: usize| {
             let value = values.get(index)?[group.index()]?;
-            Some((bars::center(index, count) * WIDTH, area::y(value, top)))
+            Some((bars::center(index, count) * WIDTH, area::y_in(value, bottom, top)))
         };
         // The path being drawn, and whether it runs into a partial column.
         let mut run: Option<(String, bool)> = None;
@@ -102,17 +104,26 @@ fn lines(columns: &[Column], values: &[[Option<f64>; 5]], top: f64) -> Vec<Mark>
     marks
 }
 
-/// The chart and table of each group's share in each of `columns`, from `groups`, one per column.
-fn group_chart(columns: Vec<Column>, groups: &[[Share; 5]], causes: Causes, headings: Vec<String>, first: &str, caption: String) -> (Chart, Table) {
-    let values: Vec<[Option<f64>; 5]> = groups.iter().map(|column| shares(column, causes)).collect();
-    let totals: Vec<Option<f64>> = groups.iter().map(|column| total(column, causes)).collect();
-    let peak = values.iter().flatten().flatten().copied().fold(0.0, f64::max);
-    let (top, ticks) = scale(peak, "%");
-    let marks = lines(&columns, &values, top);
-    let readouts = headings
+/// What a group chart says: each column's readout heading, the table's first header and caption,
+/// and what a share is a share of.
+struct Words {
+    headings: Vec<String>,
+    first: &'static str,
+    of: &'static str,
+    caption: String,
+}
+
+/// The chart and table of each group's share in each of `columns`, `values` by group and
+/// `totals` over every group, one of each per column.
+fn group_chart(columns: Vec<Column>, values: &[[Option<f64>; 5]], totals: &[Option<f64>], words: Words) -> (Chart, Table) {
+    let shown = || values.iter().flatten().flatten().copied();
+    let (bottom, top, ticks) = scale_between(shown().fold(0.0, f64::min), shown().fold(0.0, f64::max), "%");
+    let marks = lines(&columns, values, bottom, top);
+    let readouts = words
+        .headings
         .into_iter()
-        .zip(&values)
-        .zip(&totals)
+        .zip(values)
+        .zip(totals)
         .map(|((heading, column), total)| {
             let mut shown: Vec<(Group, f64)> = Group::ALL.into_iter().filter_map(|group| Some((group, column[group.index()]?))).collect();
             // Highest first, as the lines stand; a stable sort keeps ties in the groups' order.
@@ -125,22 +136,32 @@ fn group_chart(columns: Vec<Column>, groups: &[[Share; 5]], causes: Causes, head
                     label: group.label().to_owned(),
                 })
                 .collect();
-            (format!("{heading} · {} of capacity, all groups", cell(*total)), lines)
+            (format!("{heading} · {} {}, all groups", cell(*total), words.of), lines)
         })
         .collect();
-    let mut head = vec![first.to_owned(), "All groups".to_owned()];
+    let mut head = vec![words.first.to_owned(), "All groups".to_owned()];
     head.extend(Group::ALL.map(|group| group.label().to_owned()));
     let rows = columns
         .iter()
-        .zip(&values)
-        .zip(&totals)
+        .zip(values)
+        .zip(totals)
         .map(|((column, values), total)| {
             let mut row = vec![column.label.clone(), cell(*total)];
             row.extend(values.iter().map(|value| cell(*value)));
             row
         })
         .collect();
-    (Chart { columns, top, ticks, marks, readouts }, Table { caption, head, rows })
+    (
+        Chart {
+            columns,
+            bottom,
+            top,
+            ticks,
+            marks,
+            readouts,
+        },
+        Table { caption: words.caption, head, rows },
+    )
 }
 
 /// Each group's share of capacity by calendar month, across the range's years.
@@ -153,9 +174,46 @@ pub fn loss_by_month(seasons: &[Season; 12], causes: Causes) -> (Chart, Table) {
             partial: false,
         })
         .collect();
-    let groups: Vec<[Share; 5]> = seasons.iter().map(|season| season.groups).collect();
-    let caption = "Lost output as a share of each cooling group's net capacity, by calendar month across the range".to_owned();
-    group_chart(columns, &groups, causes, MONTHS.map(str::to_owned).to_vec(), "Month", caption)
+    let values: Vec<[Option<f64>; 5]> = seasons.iter().map(|season| shares(&season.groups, causes)).collect();
+    let totals: Vec<Option<f64>> = seasons.iter().map(|season| total(&season.groups, causes)).collect();
+    let words = Words {
+        headings: MONTHS.map(str::to_owned).to_vec(),
+        first: "Month",
+        of: "of capacity",
+        caption: "Lost output as a share of each cooling group's net capacity, by calendar month across the range".to_owned(),
+    };
+    group_chart(columns, &values, &totals, words)
+}
+
+/// Each group's full-power shortfall as a share of its winter output by calendar month, from
+/// `seasons` (Decision 54). A month that beats its winter reads below zero.
+#[must_use]
+pub fn shortfall_by_month(seasons: &[[Shortfall; 5]; 12]) -> (Chart, Table) {
+    let columns = MONTHS
+        .iter()
+        .map(|month| Column {
+            label: (*month).to_owned(),
+            partial: false,
+        })
+        .collect();
+    let values: Vec<[Option<f64>; 5]> = seasons.iter().map(|groups| Group::ALL.map(|group| groups[group.index()].percent())).collect();
+    let totals: Vec<Option<f64>> = seasons
+        .iter()
+        .map(|groups| {
+            let mut all = Shortfall::default();
+            for group in groups {
+                all += *group;
+            }
+            all.percent()
+        })
+        .collect();
+    let words = Words {
+        headings: MONTHS.map(str::to_owned).to_vec(),
+        first: "Month",
+        of: "of winter output",
+        caption: "The full-power shortfall as a share of each cooling group's winter output, by calendar month across the range".to_owned(),
+    };
+    group_chart(columns, &values, &totals, words)
 }
 
 /// Each group's share of capacity by year, starred where the days shown leave part of it out.
@@ -168,10 +226,145 @@ pub fn loss_by_year(years: &[Year], causes: Causes) -> (Chart, Table) {
             partial: year.partial,
         })
         .collect();
-    let groups: Vec<[Share; 5]> = years.iter().map(|year| year.groups).collect();
-    let headings = years.iter().map(|year| format!("{}{}", year.year, if year.partial { " (partial)" } else { "" })).collect();
-    let caption = "Lost output as a share of each cooling group's net capacity, by year".to_owned();
-    group_chart(columns, &groups, causes, headings, "Year", caption)
+    let values: Vec<[Option<f64>; 5]> = years.iter().map(|year| shares(&year.groups, causes)).collect();
+    let totals: Vec<Option<f64>> = years.iter().map(|year| total(&year.groups, causes)).collect();
+    let words = Words {
+        headings: years.iter().map(|year| format!("{}{}", year.year, if year.partial { " (partial)" } else { "" })).collect(),
+        first: "Year",
+        of: "of capacity",
+        caption: "Lost output as a share of each cooling group's net capacity, by year".to_owned(),
+    };
+    group_chart(columns, &values, &totals, words)
+}
+
+/// Of a scatter's points, how many per thousand at each end sit past its y axis, on the edge: a
+/// month EIA books to the wrong unit would otherwise flatten every other.
+const PAST_THE_AXIS_PER_THOUSAND: usize = 1;
+
+/// Where `value` sits from `low` to `high`, as a fraction, held to the axis.
+fn place(value: f64, low: f64, high: f64) -> f64 {
+    if high <= low { 0.0 } else { ((value - low) / (high - low)).clamp(0.0, 1.0) }
+}
+
+/// The full-power shortfall against intake temperature (Decision 56): a panel per cooling group on
+/// shared axes, each dot a unit-month of `points`, and its table, the shortfall by each step of
+/// intake temperature. The rare months past the y axis's ends sit on its edge.
+#[must_use]
+pub fn intake_scatter(series: &Series, points: &[Point]) -> (Scatter, Table) {
+    let shown: Vec<(usize, &Point, f64, Group)> = points
+        .iter()
+        .enumerate()
+        .filter_map(|(index, point)| Some((index, point, point.shortfall.percent()?, series.units.get(point.unit)?.cooling.group)))
+        .collect();
+    let mut percents: Vec<f64> = shown.iter().map(|(_, _, percent, _)| *percent).collect();
+    percents.sort_by(f64::total_cmp);
+    let past = percents.len() / 1_000 * PAST_THE_AXIS_PER_THOUSAND;
+    let low = percents.get(past).copied().unwrap_or(0.0);
+    let high = percents.len().checked_sub(past + 1).and_then(|index| percents.get(index)).copied().unwrap_or(0.0);
+    let (bottom, top, y_ticks) = scale_between(low, high, "%");
+    let temperatures = || shown.iter().map(|(_, point, _, _)| point.intake_f);
+    let (cold, warm) = (temperatures().fold(f64::INFINITY, f64::min), temperatures().fold(f64::NEG_INFINITY, f64::max));
+    let (left, right, x_ticks) = scale_over(cold, warm, 4, " °F");
+
+    let panels = Group::ALL
+        .map(|group| Panel {
+            class: class(group),
+            title: group.label().to_owned(),
+            dots: shown
+                .iter()
+                .filter(|(_, _, _, of)| *of == group)
+                .map(|(index, point, percent, _)| Dot {
+                    x: place(point.intake_f, left, right),
+                    y: 1.0 - place(*percent, bottom, top),
+                    point: *index,
+                    beyond: *percent < bottom || *percent > top,
+                })
+                .collect(),
+        })
+        .to_vec();
+    let beyond = panels.iter().flat_map(|panel| &panel.dots).filter(|dot| dot.beyond).count();
+
+    let mut head = vec!["Intake".to_owned(), "All groups".to_owned()];
+    head.extend(Group::ALL.map(|group| group.label().to_owned()));
+    // The table steps finer than the axis, which has a panel's width for its labels.
+    let (_, _, steps) = area::ticks_over(cold, warm, 8);
+    let rows = if shown.is_empty() { Vec::new() } else { bins(&steps, &shown) };
+    let table = Table {
+        caption: "The full-power shortfall as a share of winter output by intake temperature, with the unit-months in each".to_owned(),
+        head,
+        rows,
+    };
+    let scatter = Scatter {
+        panels,
+        x_ticks: x_ticks.into_iter().map(|(tick, label)| (place(tick, left, right), label)).collect(),
+        y_ticks: y_ticks.into_iter().rev().map(|(tick, label)| (1.0 - place(tick, bottom, top), label)).collect(),
+        beyond,
+    };
+    (scatter, table)
+}
+
+/// The scatter's table rows: a row per step between `steps`, the last taking its top, each
+/// group's shortfall summed with its unit-months, and all groups'.
+fn bins(steps: &[f64], shown: &[(usize, &Point, f64, Group)]) -> Vec<Vec<String>> {
+    steps
+        .windows(2)
+        .enumerate()
+        .map(|(index, step)| {
+            let last = index + 2 == steps.len();
+            let (mut all, mut groups) = (Shortfall::default(), [Shortfall::default(); 5]);
+            for (_, point, _, group) in shown {
+                let intake = point.intake_f;
+                if intake >= step[0] && (intake < step[1] || last && intake <= step[1]) {
+                    all += point.shortfall;
+                    groups[group.index()] += point.shortfall;
+                }
+            }
+            let summed = |sum: Shortfall| if sum.months == 0 { "–".to_owned() } else { format!("{} ({})", cell(sum.percent()), sum.months) };
+            let mut row = vec![format!("{}–{} °F", tick_label(step[0]), tick_label(step[1])), summed(all)];
+            row.extend(Group::ALL.map(|group| summed(groups[group.index()])));
+            row
+        })
+        .collect()
+}
+
+/// A dot's readout: its unit and month, then its shortfall as a share of winter output and in
+/// energy, and its intake temperature.
+#[must_use]
+pub fn describe(series: &Series, point: &Point) -> Readout {
+    let name = series.units.get(point.unit).map_or("", |unit| unit.name.as_str());
+    let month = series
+        .month(usize::from(point.month))
+        .map(|date| format!("{} {}", MONTHS.get(date.month0() as usize).copied().unwrap_or_default(), date.year()))
+        .unwrap_or_default();
+    #[allow(clippy::cast_precision_loss, reason = "a unit-month's energy, shown to a tenth of a GWh")]
+    let energy = point.shortfall.kwh.unsigned_abs() as f64 / 1_000_000.0;
+    let energy = if point.shortfall.kwh < 0 {
+        format!("{energy:.1} GWh over its winter")
+    } else {
+        format!("{energy:.1} GWh short")
+    };
+    (
+        format!("{name} · {month}"),
+        vec![format!("{} of winter output", cell(point.shortfall.percent())), energy, format!("{:.1} °F intake", point.intake_f)],
+    )
+}
+
+/// Energy in whole gigawatt-hours, rounded, below zero when a unit beat its winter.
+fn signed_gwh(kwh: i64) -> String {
+    (kwh + 500_000).div_euclid(1_000_000).to_string()
+}
+
+/// The coverage line under the shortfall: what it counts over the range and what it leaves out.
+fn coverage_line(coverage: Coverage) -> String {
+    let Coverage {
+        months,
+        excluded_months,
+        excluded_cycles,
+        disagreements,
+    } = coverage;
+    format!(
+        "{months} full-power unit-months counted. Left out: {excluded_months} in {excluded_cycles} fuel cycles without a winter at full power, and {disagreements} whose EIA generation is under half or over one and a half times the unit's capacity."
+    )
 }
 
 /// The unit table's rows: units with a year or more in service over the range, the largest share
@@ -188,17 +381,18 @@ pub fn ranked(units: Vec<UnitRow>, causes: Causes) -> Vec<UnitRow> {
     rows
 }
 
-/// The unit table's header: a column per counted cause.
+/// The unit table's header: a column per counted cause, then the full-power shortfall.
 #[must_use]
 pub fn unit_head(causes: Causes) -> Vec<String> {
     let mut head = ["Unit", "Cooling", "EIA codes", "Water body", "Water", "Unit-years"].map(str::to_owned).to_vec();
     head.extend(causes.iter().map(|cause| cause.label().to_owned()));
-    head.push("Share of capacity".to_owned());
+    head.extend(["Share of capacity", "Full-power shortfall, GWh", "Of winter output"].map(str::to_owned));
     head
 }
 
 /// A unit's cells after its name and group: its cooling, its unit-years, the gigawatt-hours it lost
-/// to each counted cause, and their share of its capacity.
+/// to each counted cause, their share of its capacity, and its full-power shortfall in energy and
+/// against its winter output.
 #[must_use]
 pub fn unit_cells(row: &UnitRow, causes: Causes) -> Vec<String> {
     let mut cells = vec![
@@ -209,6 +403,11 @@ pub fn unit_cells(row: &UnitRow, causes: Causes) -> Vec<String> {
     ];
     cells.extend(causes.iter().map(|cause| gwh(row.share.lost_kwh[cause.index()])));
     cells.push(cell(row.share.percent(causes)));
+    if row.shortfall.months == 0 {
+        cells.extend(["–", "–"].map(str::to_owned));
+    } else {
+        cells.extend([signed_gwh(row.shortfall.kwh), cell(row.shortfall.percent())]);
+    }
     cells
 }
 
@@ -240,8 +439,8 @@ fn legend() -> AnyView {
     view! { <span class="row legend-keys">{items}</span> }.into_any()
 }
 
-/// The page's figures, in order (PRD-0008 T-002).
-pub const FIGURES: [Figure; 2] = [
+/// The page's figures, in order (PRD-0008 T-002). A new one goes last, so a finding's index holds.
+pub const FIGURES: [Figure; 4] = [
     Figure {
         id: "loss-by-month",
         label: "Lost output by month of the year",
@@ -252,13 +451,28 @@ pub const FIGURES: [Figure; 2] = [
         label: "Lost output by year",
         meta: "% of each cooling group's net capacity",
     },
+    Figure {
+        id: "shortfall-by-month",
+        label: "Full-power shortfall by month of the year",
+        meta: "% of each cooling group's winter output, each calendar month across the range",
+    },
+    Figure {
+        id: "shortfall-by-intake",
+        label: "Full-power shortfall against intake temperature",
+        meta: "% of winter output, a dot per full-power unit-month with an intake temperature (Schedule 8D, from 2010)",
+    },
 ];
 
-/// The series and charts at a state, and what the page says beside them.
+/// The series and charts at a state, and what the page says beside them. The shortfall follows
+/// the range alone, so a layer or a cause doesn't rebuild it.
 #[derive(Clone, Copy)]
 struct Model {
     series: Memo<Option<Arc<Series>>>,
     charts: Memo<Option<[(Chart, Table); 2]>>,
+    shortfall: Memo<Option<[(Chart, Table); 1]>>,
+    points: Memo<Option<Arc<Vec<Point>>>>,
+    scatter: Memo<Option<(Scatter, Table)>>,
+    coverage: Memo<Option<Coverage>>,
     status: Memo<Option<String>>,
     note: Memo<Option<String>>,
 }
@@ -274,6 +488,26 @@ fn model(state: Memo<ViewState>) -> Model {
         let years = series::years(&data, view.layer, view.from, view.to);
         Some([loss_by_month(&seasons, view.causes), loss_by_year(&years, view.causes)])
     });
+    let range = Memo::new(move |_| state.with(|view| (view.from, view.to)));
+    let shortfall = Memo::new(move |_| {
+        let (from, to) = range.get();
+        let data = loaded.get()?;
+        Some([shortfall_by_month(&series::shortfall_seasons(&data, from, to))])
+    });
+    let points = Memo::new(move |_| {
+        let (from, to) = range.get();
+        let data = loaded.get()?;
+        Some(Arc::new(series::points(&data, from, to)))
+    });
+    let scatter = Memo::new(move |_| {
+        let (data, points) = (loaded.get()?, points.get()?);
+        Some(intake_scatter(&data, &points))
+    });
+    let coverage = Memo::new(move |_| {
+        let (from, to) = range.get();
+        let data = loaded.get()?;
+        Some(series::coverage(&data, from, to))
+    });
     let status = Memo::new(move |_| match resource.get() {
         Some(Err(error)) => Some(error),
         Some(Ok(_)) => None,
@@ -285,13 +519,39 @@ fn model(state: Memo<ViewState>) -> Model {
             "* partial: the range or the data covers part of the year. The data runs through {last}, and the last 28 days await their reasons."
         ))
     });
-    Model { series: loaded, charts, status, note }
+    Model {
+        series: loaded,
+        charts,
+        shortfall,
+        points,
+        scatter,
+        coverage,
+        status,
+        note,
+    }
 }
 
 /// Figure `index` of [`FIGURES`] at `state`.
-fn draw(model: Model, state: Memo<ViewState>, index: usize) -> impl IntoView {
+fn draw(model: Model, state: Memo<ViewState>, index: usize) -> Option<AnyView> {
     let table = Memo::new(move |_| state.get().table);
-    FIGURES.get(index).map(|spec| chart::figure(*spec, model.charts, index, table, Some(legend())))
+    let spec = *FIGURES.get(index)?;
+    Some(match index {
+        0 | 1 => chart::figure(spec, model.charts, index, table, Some(legend())).into_any(),
+        2 => chart::figure(spec, model.shortfall, 0, table, Some(legend())).into_any(),
+        _ => {
+            let readout = Callback::new(move |point: usize| {
+                let data = model.series.get()?;
+                let point = *model.points.get()?.get(point)?;
+                Some(describe(&data, &point))
+            });
+            scatter::figure(spec, model.scatter, table, readout).into_any()
+        }
+    })
+}
+
+/// What the shortfall counts over the range, and what it leaves out.
+fn coverage(model: Model) -> impl IntoView {
+    move || model.coverage.get().map(|coverage| view! { <p class="meta">{coverage_line(coverage)}</p> })
 }
 
 #[component]
@@ -305,7 +565,7 @@ pub fn EnvironmentPage() -> impl IntoView {
         <header class="intro">
             <h1>"Environmental losses"</h1>
             <p class="muted">
-                "Output lost to heat, weather, marine life and unspecified environmental conditions, as a share of each cooling group's net capacity. Once-through plants return their heat to the sea or a river, the rest to a pond, a lake or cooling towers. The losses are the derates the NRC's daily reports show, so what a warm intake costs a plant still at 100% power never shows here. The range, layer and causes above drive every chart."
+                "Output lost to heat, weather, marine life and unspecified environmental conditions, as a share of each cooling group's net capacity. Once-through plants return their heat to the sea or a river, the rest to a pond, a lake or cooling towers. The losses are the derates the NRC's daily reports show. What a plant still at 100% power makes short of its winter shows further down, from EIA's monthly generation. The range applies to every chart; the layer and causes apply to the derates alone."
             </p>
             <FindingsOn view=View::Environment />
         </header>
@@ -321,7 +581,17 @@ pub fn EnvironmentPage() -> impl IntoView {
             {move || model.status.get().map(|status| view! { <span class="meta">{status}</span> })}
             {move || model.note.get().map(|note| view! { <span class="meta">{note}</span> })}
         </div>
-        {(0..FIGURES.len()).map(|index| draw(model, state, index)).collect_view()}
+        {draw(model, state, 0)}
+        {draw(model, state, 1)}
+        <section class="shortfall">
+            <div class="label">"At full power"</div>
+            <p class="muted">
+                "A unit at 100% power all month can still make less than it does in winter. Each month a unit spends at full power is set against its fuel cycle's winter: the output per hour of the December, January and February it spent at full power, from EIA-923. The shortfall is what the month made under that rate, and a month that beats its winter reads below zero. No day here carries a cause, so the layer and causes don't apply."
+            </p>
+            {coverage(model)}
+            {draw(model, state, 2)}
+            {draw(model, state, 3)}
+        </section>
         <UnitTable series=model.series state />
         <Caveats />
     }
@@ -334,6 +604,7 @@ pub(crate) fn EnvironmentFigure(state: Memo<ViewState>, index: usize) -> impl In
     view! {
         {move || model.status.get().map(|status| view! { <p class="meta">{status}</p> })}
         {draw(model, state, index)}
+        {(index >= 2).then(|| coverage(model))}
         {move || model.note.get().map(|note| view! { <p class="meta">{note}</p> })}
     }
 }
@@ -395,7 +666,7 @@ fn UnitTable(series: Memo<Option<Arc<Series>>>, state: Memo<ViewState>) -> impl 
                 <table class="totals cooling">
                     <caption class="meta">
                         {format!(
-                            "Units with a year or more in service over the range, the largest share of capacity lost first, with GWh lost to each counted cause. All units: {} of capacity.",
+                            "Units with a year or more in service over the range, the largest share of capacity lost first, with GWh lost to each counted cause and the full-power shortfall against each unit's winter output. All units: {} of capacity.",
                             cell(fleet.percent(view.causes))
                         )}
                     </caption>
@@ -434,7 +705,7 @@ fn Caveats() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use downpower_core::cooling::WaterType;
-    use downpower_core::environment::{Cause, Cooling, Share};
+    use downpower_core::environment::{Cause, Cooling, Share, Shortfall};
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -509,6 +780,147 @@ mod tests {
         assert_eq!(table.rows[6], ["Jul", "2.00%", "1.00%", "3.00%", "2.00%", "–", "–"], "a group without capacity reads –");
     }
 
+    /// Each calendar month's shortfall: helper towers 4% short in July and 0.6% over in January, the
+    /// sea 1% short every month, no other group.
+    fn shortfall_seasons() -> [[Shortfall; 5]; 12] {
+        std::array::from_fn(|index| {
+            let mut groups = [Shortfall::default(); 5];
+            let helper = match index {
+                0 => -6,
+                6 => 40,
+                _ => 0,
+            };
+            groups[Group::HelperTowers.index()] = Shortfall {
+                kwh: helper,
+                winter_kwh: 1_000,
+                months: 1,
+            };
+            groups[Group::OnceThroughSea.index()] = Shortfall { kwh: 30, winter_kwh: 3_000, months: 3 };
+            groups
+        })
+    }
+
+    #[test]
+    fn the_shortfall_chart_reads_out_each_groups_share_of_winter_output_and_reaches_below_zero() {
+        let (chart, table) = shortfall_by_month(&shortfall_seasons());
+
+        assert_eq!((chart.bottom, chart.top), (-1.0, 4.0), "January's helper towers beat their winter");
+        assert_eq!(chart.ticks.first().map(|(_, label)| label.as_str()), Some("-1%"));
+        assert_eq!(chart.readouts[6].0, "Jul · 1.75% of winter output, all groups");
+        let lines: Vec<(&str, &str)> = chart.readouts[6].1.iter().map(|line| (line.label.as_str(), line.value.as_str())).collect();
+        assert_eq!(lines, [("Once-through with helper towers", "4.00%"), ("Once-through, sea or estuary", "1.00%")]);
+        assert_eq!(table.head[..2], ["Month", "All groups"]);
+        assert_eq!(table.rows[0], ["Jan", "0.60%", "1.00%", "–", "-0.60%", "–", "–"]);
+        assert_eq!(
+            table.caption,
+            "The full-power shortfall as a share of each cooling group's winter output, by calendar month across the range"
+        );
+    }
+
+    /// A series of two units, Browns Ferry 1 (helper towers) and Palo Verde 1 (a tower), for the
+    /// points to name.
+    fn two_units() -> Series {
+        let unit = |docket: &str, name: &str, group| downpower_core::environment::UnitSeries {
+            docket: docket.to_owned(),
+            name: name.to_owned(),
+            cooling: Cooling {
+                group,
+                types: "ON".to_owned(),
+                water_type: WaterType::Fresh,
+                water_body: "A river".to_owned(),
+            },
+            days: Vec::new(),
+            capacity_kwh: Vec::new(),
+            lost: Vec::new(),
+            full_power: Vec::new(),
+            disagreements: Vec::new(),
+        };
+        Series {
+            first: "2010-01-01".parse().ok(),
+            last: "2019-12-31".parse().ok(),
+            units: vec![unit("05000259", "Browns Ferry 1", Group::HelperTowers), unit("05000528", "Palo Verde 1", Group::Tower)],
+        }
+    }
+
+    fn point(unit: usize, month: u16, intake_f: f64, kwh: i64) -> series::Point {
+        series::Point {
+            unit,
+            month,
+            intake_f,
+            shortfall: Shortfall { kwh, winter_kwh: 1_000, months: 1 },
+        }
+    }
+
+    #[test]
+    fn the_intake_scatter_draws_a_panel_per_group_and_pins_the_rare_extremes_to_its_edge() {
+        // 999 helper-tower months from 40 to 89.9 °F, each 2% short, and one 30% short at 95 °F; one
+        // tower month at 60 °F and 1% short. Of 1,001 points, one at each end lies past the axis.
+        let mut points: Vec<series::Point> = (0..999_u16).map(|index| point(0, index % 120, 40.0 + f64::from(index) * 0.05, 20)).collect();
+        points.push(point(0, 7, 95.0, 300));
+        points.push(point(1, 6, 60.0, 10));
+
+        let (scatter, table) = intake_scatter(&two_units(), &points);
+
+        assert_eq!(
+            scatter.panels.iter().map(|panel| (panel.class.as_str(), panel.dots.len())).collect::<Vec<_>>(),
+            [
+                ("group-once-through-sea", 0),
+                ("group-once-through-river", 0),
+                ("group-helper-towers dashed", 1_000),
+                ("group-pond", 0),
+                ("group-tower", 1),
+            ],
+            "every group's panel, in order"
+        );
+        assert_eq!(
+            scatter.x_ticks.iter().map(|(_, label)| label.as_str()).collect::<Vec<_>>(),
+            ["40", "60", "80", "100 °F"],
+            "the unit once, at the top"
+        );
+        assert_eq!(scatter.y_ticks.first().map(|(_, label)| label.as_str()), Some("2%"), "the top tick first");
+        assert_eq!(scatter.y_ticks.last().map(|(_, label)| label.as_str()), Some("0%"));
+        let extreme = &scatter.panels[2].dots[999];
+        assert_eq!((extreme.point, extreme.beyond, extreme.y), (999, true, 0.0), "30% sits on the 2% edge");
+        let tower = &scatter.panels[4].dots[0];
+        assert_eq!((tower.point, tower.beyond), (1_000, false));
+        assert!((tower.x - 1.0 / 3.0).abs() < 1e-9 && (tower.y - 0.5).abs() < 1e-9, "60 °F of 40 to 100, 1% of 0 to 2: {tower:?}");
+        assert_eq!(scatter.beyond, 1);
+        assert_eq!(
+            table.head,
+            [
+                "Intake",
+                "All groups",
+                "Once-through, sea or estuary",
+                "Once-through, river or lake",
+                "Once-through with helper towers",
+                "Pond, lake or canal",
+                "Cooling tower"
+            ]
+        );
+        assert_eq!(table.rows[2], ["60–70 °F", "2.00% (201)", "–", "–", "2.00% (200)", "–", "1.00% (1)"]);
+        assert_eq!(table.rows.len(), 6, "a row per 10 °F from 40 to 100, finer than the axis");
+    }
+
+    #[test]
+    fn the_intake_scatter_of_nothing_draws_empty_panels() {
+        let (scatter, table) = intake_scatter(&two_units(), &[]);
+        assert_eq!(scatter.panels.iter().map(|panel| panel.dots.len()).sum::<usize>(), 0);
+        assert_eq!(table.rows, Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn a_points_readout_names_its_unit_month_and_temperature() {
+        let series = two_units();
+        assert_eq!(
+            describe(&series, &point(0, 114, 86.0, 41)),
+            (
+                "Browns Ferry 1 · Jul 2019".to_owned(),
+                vec!["4.10% of winter output".to_owned(), "0.0 GWh short".to_owned(), "86.0 °F intake".to_owned()]
+            )
+        );
+        assert_eq!(describe(&series, &point(1, 0, 50.0, -2_000_000)).1[1], "2.0 GWh over its winter");
+    }
+
     #[test]
     fn the_charts_count_condenser_inefficiency_only_when_asked() {
         let (default, _) = loss_by_month(&seasons(), Causes::DEFAULT);
@@ -549,6 +961,7 @@ mod tests {
             },
             unit_days,
             share: share(capacity_kwh, &[(Cause::Heat, heat), (Cause::Condenser, 2_000_000_000)]),
+            shortfall: series::Shortfall::default(),
         }
     }
 
@@ -560,7 +973,12 @@ mod tests {
 
     #[test]
     fn a_units_cells_give_its_cooling_and_each_counted_cause() {
-        let row = unit("Browns Ferry 1", 3_653, 100_000_000_000, 1_400_000_000);
+        let mut row = unit("Browns Ferry 1", 3_653, 100_000_000_000, 1_400_000_000);
+        row.shortfall = Shortfall {
+            kwh: 2_600_000_000,
+            winter_kwh: 100_000_000_000,
+            months: 90,
+        };
         assert_eq!(
             unit_head(Causes::DEFAULT),
             [
@@ -574,12 +992,25 @@ mod tests {
                 "Weather",
                 "Marine life",
                 "Unspecified",
-                "Share of capacity"
+                "Share of capacity",
+                "Full-power shortfall, GWh",
+                "Of winter output"
             ]
         );
-        assert_eq!(unit_cells(&row, Causes::DEFAULT), ["ON+OT", "Tennessee River", "fresh", "10.0", "1400", "0", "0", "0", "1.40%"]);
+        assert_eq!(
+            unit_cells(&row, Causes::DEFAULT),
+            ["ON+OT", "Tennessee River", "fresh", "10.0", "1400", "0", "0", "0", "1.40%", "2600", "2.60%"]
+        );
         let all = unit_cells(&row, Causes::ALL);
-        assert_eq!(all[8..], ["2000", "3.40%"], "condenser inefficiency adds a column and its share");
-        assert_eq!(unit_head(Causes::NONE).len(), 7);
+        assert_eq!(all[8..10], ["2000", "3.40%"], "condenser inefficiency adds a column and its share");
+        assert_eq!(unit_head(Causes::NONE).len(), 9);
+        row.shortfall = Shortfall {
+            kwh: -1_600_000_000,
+            winter_kwh: 100_000_000_000,
+            months: 3,
+        };
+        assert_eq!(unit_cells(&row, Causes::DEFAULT)[9..], ["-1600", "-1.60%"], "a unit that beats its winter");
+        row.shortfall = Shortfall::default();
+        assert_eq!(unit_cells(&row, Causes::DEFAULT)[9..], ["–", "–"], "no full-power month with a winter");
     }
 }

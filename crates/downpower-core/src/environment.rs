@@ -184,6 +184,43 @@ impl FullPower {
     pub fn shortfall_kwh(&self) -> Option<i64> {
         self.winter_kwh.map(|winter| winter - self.net_kwh)
     }
+
+    /// The month's shortfall as one month of a sum, `None` when the month is excluded.
+    #[must_use]
+    pub fn shortfall(&self) -> Option<Shortfall> {
+        Some(Shortfall {
+            kwh: self.shortfall_kwh()?,
+            winter_kwh: self.winter_kwh?,
+            months: 1,
+        })
+    }
+}
+
+/// The full-power shortfall summed over some unit-months (Decision 54).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Shortfall {
+    /// Output below the winter rate, in kWh.
+    pub kwh: i64,
+    /// What the months would have made at their winter rate, in kWh.
+    pub winter_kwh: i64,
+    pub months: u32,
+}
+
+impl Shortfall {
+    /// The shortfall as a percentage of winter output, none without months.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss, reason = "kWh totals far below 2^52")]
+    pub fn percent(&self) -> Option<f64> {
+        (self.winter_kwh > 0).then(|| self.kwh as f64 / self.winter_kwh as f64 * 100.0)
+    }
+}
+
+impl AddAssign for Shortfall {
+    fn add_assign(&mut self, other: Self) {
+        self.kwh += other.kwh;
+        self.winter_kwh += other.winter_kwh;
+        self.months += other.months;
+    }
 }
 
 /// One unit's months.
@@ -211,6 +248,14 @@ pub struct UnitSeries {
 }
 
 impl UnitSeries {
+    /// The unit's full-power months in `range` that have a winter, each with its shortfall.
+    fn shortfalls(&self, range: Range<usize>) -> impl Iterator<Item = (&FullPower, Shortfall)> {
+        self.full_power
+            .iter()
+            .filter(move |month| range.contains(&usize::from(month.month)))
+            .filter_map(|month| Some((month, month.shortfall()?)))
+    }
+
     /// The unit's capacity and losses in each month of `range`, in `layer`.
     fn months(&self, range: Range<usize>, layer: Layer) -> impl Iterator<Item = (usize, Share)> + '_ {
         let start = range.start;
@@ -309,7 +354,8 @@ impl Series {
     }
 
     /// The first day of the month at `index`.
-    fn month(&self, index: usize) -> Option<NaiveDate> {
+    #[must_use]
+    pub fn month(&self, index: usize) -> Option<NaiveDate> {
         self.first?.checked_add_months(Months::new(u32::try_from(index).ok()?))
     }
 }
@@ -417,6 +463,8 @@ pub struct UnitRow {
     pub cooling: Cooling,
     pub unit_days: u32,
     pub share: Share,
+    /// Its full-power shortfall over the range, whatever the layer and causes.
+    pub shortfall: Shortfall,
 }
 
 /// The unit table over the range's months, by docket.
@@ -437,7 +485,59 @@ pub fn units(series: &Series, layer: Layer, from: Option<NaiveDate>, to: Option<
                 cooling: unit.cooling.clone(),
                 unit_days: range.clone().filter_map(|index| unit.days.get(index)).map(|days| u32::from(*days)).sum(),
                 share,
+                shortfall: unit.shortfalls(range.clone()).fold(Shortfall::default(), |mut sum, (_, month)| {
+                    sum += month;
+                    sum
+                }),
             }
+        })
+        .collect()
+}
+
+/// Each calendar month's shortfall by cooling group, January first, summing the range's full-power
+/// months with a winter.
+#[must_use]
+pub fn shortfall_seasons(series: &Series, from: Option<NaiveDate>, to: Option<NaiveDate>) -> [[Shortfall; 5]; 12] {
+    let mut seasons = [[Shortfall::default(); 5]; 12];
+    let range = series.range(from, to);
+    for unit in &series.units {
+        for (month, shortfall) in unit.shortfalls(range.clone()) {
+            if let Some(season) = series.month(usize::from(month.month)).and_then(|date| seasons.get_mut(date.month0() as usize)) {
+                season[unit.cooling.group.index()] += shortfall;
+            }
+        }
+    }
+    seasons
+}
+
+/// A full-power unit-month against its intake temperature.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point {
+    /// The unit, as an index into [`Series::units`].
+    pub unit: usize,
+    /// The month, as an index from [`Series::first`].
+    pub month: u16,
+    pub intake_f: f64,
+    pub shortfall: Shortfall,
+}
+
+/// The range's full-power unit-months that have a winter and an intake temperature, by unit.
+#[must_use]
+pub fn points(series: &Series, from: Option<NaiveDate>, to: Option<NaiveDate>) -> Vec<Point> {
+    let range = series.range(from, to);
+    series
+        .units
+        .iter()
+        .enumerate()
+        .flat_map(|(unit, row)| {
+            row.shortfalls(range.clone()).filter_map(move |(month, shortfall)| {
+                Some(Point {
+                    unit,
+                    month: month.month,
+                    intake_f: month.intake_f?,
+                    shortfall,
+                })
+            })
         })
         .collect()
 }
@@ -658,12 +758,72 @@ mod tests {
         );
     }
 
+    /// `series()` with full-power months: Browns Ferry 1 is at its winter in December, 1% short in
+    /// January and 5 kWh over in February; Palo Verde 1's December has no winter and its January
+    /// no intake temperature.
+    fn shortfall_series() -> Series {
+        let mut series = series();
+        let at = |month, cycle, net_kwh, winter_kwh, intake_f| FullPower {
+            month,
+            cycle,
+            net_kwh,
+            winter_kwh,
+            intake_f,
+            discharge_f: None,
+        };
+        series.units[0].full_power = vec![at(0, 0, 1_000, Some(1_000), Some(50.0)), at(1, 0, 990, Some(1_000), Some(55.0)), at(2, 0, 905, Some(900), Some(52.0))];
+        series.units[1].full_power = vec![at(0, 1, 800, None, Some(60.0)), at(1, 2, 980, Some(1_000), None)];
+        series
+    }
+
+    const fn shortfall(kwh: i64, winter_kwh: i64, months: u32) -> Shortfall {
+        Shortfall { kwh, winter_kwh, months }
+    }
+
+    #[test]
+    fn uat_shortfall_series_seasons_sum_each_group_by_calendar_month() {
+        let seasons = shortfall_seasons(&shortfall_series(), None, None);
+
+        assert_eq!(seasons[11][HELPER], shortfall(0, 1_000, 1));
+        assert_eq!(seasons[11][TOWER], Shortfall::default(), "a month without a winter counts nowhere");
+        assert_eq!((seasons[0][HELPER], seasons[0][TOWER]), (shortfall(10, 1_000, 1), shortfall(20, 1_000, 1)));
+        assert_eq!(seasons[1][HELPER], shortfall(-5, 900, 1));
+        assert_eq!(seasons[0][HELPER].percent(), Some(1.0));
+        assert_eq!(seasons[1][HELPER].percent(), Some(-5.0 / 900.0 * 100.0));
+        assert_eq!(Shortfall::default().percent(), None);
+        let january = shortfall_seasons(&shortfall_series(), Some(day("2025-01-01")), Some(day("2025-01-31")));
+        assert_eq!((january[11][HELPER], january[0][HELPER]), (Shortfall::default(), shortfall(10, 1_000, 1)));
+    }
+
+    #[test]
+    fn uat_shortfall_series_the_unit_table_sums_each_units_shortfall() {
+        let rows = units(&shortfall_series(), Layer::Attributed, None, None);
+
+        assert_eq!((rows[0].shortfall, rows[1].shortfall), (shortfall(5, 2_900, 3), shortfall(20, 1_000, 1)));
+        let february = units(&shortfall_series(), Layer::Attributed, Some(day("2025-02-01")), None);
+        assert_eq!((february[0].shortfall, february[1].shortfall), (shortfall(-5, 900, 1), Shortfall::default()));
+    }
+
+    #[test]
+    fn uat_shortfall_series_points_are_the_months_with_a_winter_and_an_intake_temperature() {
+        let point = |month, intake_f, kwh, winter_kwh| Point {
+            unit: 0,
+            month,
+            intake_f,
+            shortfall: shortfall(kwh, winter_kwh, 1),
+        };
+
+        assert_eq!(points(&shortfall_series(), None, None), [point(0, 50.0, 0, 1_000), point(1, 55.0, 10, 1_000), point(2, 52.0, -5, 900)]);
+        assert_eq!(points(&shortfall_series(), Some(day("2025-02-01")), None), [point(2, 52.0, -5, 900)]);
+    }
+
     #[test]
     fn series_indexes_a_date_by_its_month() {
         assert_eq!(series().index(day("2025-02-14")), Some(2));
         assert_eq!(series().index(day("2024-12-01")), Some(0));
         assert_eq!(series().index(day("2024-11-30")), None);
         assert_eq!(Series::default().index(day("2025-02-14")), None);
+        assert_eq!(series().month(2), Some(day("2025-02-01")), "and a month by its index");
     }
 
     #[test]

@@ -102,7 +102,17 @@ pub fn trigger_rate(years: &[Year]) -> (Chart, Table) {
         head,
         rows,
     };
-    (Chart { columns, top, ticks, marks, readouts }, table)
+    (
+        Chart {
+            columns,
+            bottom: 0.0,
+            top,
+            ticks,
+            marks,
+            readouts,
+        },
+        table,
+    )
 }
 
 /// The energy each system's episodes lost, as a share of the year's net capacity energy.
@@ -145,7 +155,17 @@ pub fn trigger_loss(years: &[Year]) -> (Chart, Table) {
         head,
         rows,
     };
-    (Chart { columns, top, ticks, marks, readouts }, table)
+    (
+        Chart {
+            columns,
+            bottom: 0.0,
+            top,
+            ticks,
+            marks,
+            readouts,
+        },
+        table,
+    )
 }
 
 /// The circumstances the tied chart counts, and weather, which its readout and table add.
@@ -200,7 +220,17 @@ pub fn tied_rate(years: &[Year]) -> (Chart, Table) {
         head: ["Year", "Unit-years", "Testing", "Maintenance", "Human error", "Weather", "Tied per 100"].map(str::to_owned).to_vec(),
         rows,
     };
-    (Chart { columns, top, ticks, marks, readouts }, table)
+    (
+        Chart {
+            columns,
+            bottom: 0.0,
+            top,
+            ticks,
+            marks,
+            readouts,
+        },
+        table,
+    )
 }
 
 /// The unit table's rows: units with a year or more in service over the range, most scrams per

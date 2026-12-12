@@ -85,7 +85,13 @@ pub fn x(index: usize, count: usize) -> f64 {
 /// The y of `value` on a scale topping out at `top`.
 #[must_use]
 pub fn y(value: f64, top: f64) -> f64 {
-    if top <= 0.0 { HEIGHT } else { HEIGHT - value / top * HEIGHT }
+    y_in(value, 0.0, top)
+}
+
+/// The y of `value` on a scale from `bottom` to `top`.
+#[must_use]
+pub fn y_in(value: f64, bottom: f64, top: f64) -> f64 {
+    if top <= bottom { HEIGHT } else { HEIGHT - (value - bottom) / (top - bottom) * HEIGHT }
 }
 
 /// The bands for `stack`, drawn as steps (each month holds its value across its width, since the
@@ -120,18 +126,48 @@ pub fn ticks(peak: f64, most: usize) -> (f64, Vec<f64>) {
     if peak <= 0.0 || !peak.is_finite() {
         return (1.0, vec![0.0, 1.0]);
     }
-    let rough = peak / f64::from(u32::try_from(most.max(1)).unwrap_or(u32::MAX));
-    let magnitude = 10_f64.powf(rough.log10().floor());
-    let step = [1.0, 2.0, 5.0, 10.0]
-        .into_iter()
-        .map(|factor| factor * magnitude)
-        .find(|step| *step >= rough)
-        .unwrap_or(10.0 * magnitude);
+    let step = step(peak, most);
     let steps = (peak / step).ceil();
     let top = steps * step;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a handful of steps")]
     let ticks = (0..=steps as u32).map(|index| f64::from(index) * step).collect();
     (top, ticks)
+}
+
+/// A clean scale over `low..=high`, reaching below zero only when `low` does: the floor, the top,
+/// and every tick between, at most `most` steps or so.
+#[must_use]
+pub fn ticks_between(low: f64, high: f64, most: usize) -> (f64, f64, Vec<f64>) {
+    if low >= 0.0 || !low.is_finite() {
+        let (top, ticks) = ticks(high, most);
+        return (0.0, top, ticks);
+    }
+    ticks_over(low, high.max(0.0), most)
+}
+
+/// A clean scale over `low..=high` wherever it lies: the floor and top on round steps below and
+/// above it, and every tick between, at most `most` steps or so.
+#[must_use]
+pub fn ticks_over(low: f64, high: f64, most: usize) -> (f64, f64, Vec<f64>) {
+    if !(low.is_finite() && high.is_finite()) || high <= low {
+        return (low.min(0.0), low.min(0.0) + 1.0, vec![low.min(0.0), low.min(0.0) + 1.0]);
+    }
+    let step = step(high - low, most);
+    let (floor, ceiling) = ((low / step).floor(), (high / step).ceil());
+    #[allow(clippy::cast_possible_truncation, reason = "a handful of steps")]
+    let ticks = (floor as i32..=ceiling as i32).map(|index| f64::from(index) * step).collect();
+    (floor * step, ceiling * step, ticks)
+}
+
+/// The step that covers `span` in at most `most` steps: 1, 2 or 5 times a power of ten.
+fn step(span: f64, most: usize) -> f64 {
+    let rough = span / f64::from(u32::try_from(most.max(1)).unwrap_or(u32::MAX));
+    let magnitude = 10_f64.powf(rough.log10().floor());
+    [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|factor| factor * magnitude)
+        .find(|step| *step >= rough)
+        .unwrap_or(10.0 * magnitude)
 }
 
 /// The month under a pointer at `fraction` of the width.
@@ -204,6 +240,20 @@ mod tests {
         assert_eq!(ticks(7.3, 4), (8.0, vec![0.0, 2.0, 4.0, 6.0, 8.0]));
         assert_eq!(ticks(14.2, 4), (15.0, vec![0.0, 5.0, 10.0, 15.0]));
         assert_eq!(ticks(0.0, 4), (1.0, vec![0.0, 1.0]));
+    }
+
+    #[test]
+    fn a_scale_reaching_below_zero_steps_down_to_a_round_floor() {
+        assert_eq!(ticks_between(-0.07, 3.9, 5), (-1.0, 4.0, vec![-1.0, 0.0, 1.0, 2.0, 3.0, 4.0]));
+        assert_eq!(ticks_between(0.5, 7.3, 4), (0.0, 8.0, vec![0.0, 2.0, 4.0, 6.0, 8.0]), "a floor above zero is zero");
+        // Zero sits a fifth of the way up; a floor of zero is the plain scale.
+        assert_eq!((y_in(0.0, -1.0, 4.0), y_in(-1.0, -1.0, 4.0), y_in(4.0, -1.0, 4.0)), (HEIGHT * 0.8, HEIGHT, 0.0));
+        assert!((y_in(2.0, 0.0, 4.0) - y(2.0, 4.0)).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_scale_over_a_span_away_from_zero_starts_at_a_round_floor() {
+        assert_eq!(ticks_over(33.0, 97.5, 8), (30.0, 100.0, vec![30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0]));
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub mod findings;
 mod icon;
 pub mod lost;
 pub mod paint;
+pub mod scatter;
 pub mod scrams;
 pub mod state;
 pub mod status;

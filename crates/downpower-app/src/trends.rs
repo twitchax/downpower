@@ -62,7 +62,14 @@ fn family_chart(columns: Vec<Column>, shares: &[[f64; 8]], visible: Families, he
             (format!("{heading} · {} of capacity", percent(total)), lines)
         })
         .collect();
-    Chart { columns, top, ticks, marks, readouts }
+    Chart {
+        columns,
+        bottom: 0.0,
+        top,
+        ticks,
+        marks,
+        readouts,
+    }
 }
 
 /// Each family's share of a year's or a calendar month's net capacity, zero without capacity.
@@ -190,7 +197,17 @@ pub fn outage_length(years: &[OutageYear]) -> (Chart, Table) {
         head: ["Year", "Outages", "Median", "First quartile", "Third quartile", "Shortest", "Longest"].map(str::to_owned).to_vec(),
         rows,
     };
-    (Chart { columns, top, ticks, marks, readouts }, table)
+    (
+        Chart {
+            columns,
+            bottom: 0.0,
+            top,
+            ticks,
+            marks,
+            readouts,
+        },
+        table,
+    )
 }
 
 /// EN scrams per 100 operating unit-years, automatic stacked under manual.
@@ -258,7 +275,17 @@ pub fn scram_rate(years: &[Year]) -> (Chart, Table) {
         head: ["Year", "Unit-years", "Automatic", "Manual", "Automatic per 100", "Manual per 100"].map(str::to_owned).to_vec(),
         rows,
     };
-    (Chart { columns, top, ticks, marks, readouts }, table)
+    (
+        Chart {
+            columns,
+            bottom: 0.0,
+            top,
+            ticks,
+            marks,
+            readouts,
+        },
+        table,
+    )
 }
 
 #[cfg(feature = "hydrate")]

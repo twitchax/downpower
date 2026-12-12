@@ -46,7 +46,9 @@ pub struct Line {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chart {
     pub columns: Vec<Column>,
-    /// The scale's top, and its ticks with their labels.
+    /// The scale's floor, zero unless a value reaches below it, and its top, and its ticks with
+    /// their labels.
+    pub bottom: f64,
     pub top: f64,
     pub ticks: Vec<(f64, String)>,
     pub marks: Vec<Mark>,
@@ -93,8 +95,9 @@ pub(crate) fn gwh(kwh: u64) -> String {
     ((kwh + 500_000) / 1_000_000).to_string()
 }
 
-/// A percentage to two places.
+/// A percentage to two places, without the sign of a negative that rounds to zero.
 pub(crate) fn percent(value: f64) -> String {
+    let value = if value.abs() < 0.005 { 0.0 } else { value };
     format!("{value:.2}%")
 }
 
@@ -111,12 +114,36 @@ pub(crate) fn year_label(year: i32, partial: bool) -> String {
 /// The scale over `peak`, each tick labeled with `unit` after it.
 pub(crate) fn scale(peak: f64, unit: &str) -> (f64, Vec<(f64, String)>) {
     let (top, ticks) = area::ticks(peak, 5);
-    (top, ticks.into_iter().map(|tick| (tick, format!("{}{unit}", tick_label(tick)))).collect())
+    (top, with_labels(ticks, unit))
+}
+
+/// The scale over `low..=peak`, reaching below zero only when `low` does: its floor, its top,
+/// and its ticks, each labeled with `unit` after it.
+pub(crate) fn scale_between(low: f64, peak: f64, unit: &str) -> (f64, f64, Vec<(f64, String)>) {
+    let (bottom, top, ticks) = area::ticks_between(low, peak, 5);
+    (bottom, top, with_labels(ticks, unit))
+}
+
+/// The scale over `low..=high` wherever it lies, its floor and top on round steps, at most `most`
+/// or so: for an axis that needn't start at zero, such as a temperature. Only the top tick's label
+/// carries `unit`, so a narrow axis has room for the rest.
+pub(crate) fn scale_over(low: f64, high: f64, most: usize, unit: &str) -> (f64, f64, Vec<(f64, String)>) {
+    let (bottom, top, ticks) = area::ticks_over(low, high, most);
+    let mut labeled = with_labels(ticks, "");
+    if let Some((_, label)) = labeled.last_mut() {
+        label.push_str(unit);
+    }
+    (bottom, top, labeled)
+}
+
+/// Each tick with its label, `unit` after it.
+fn with_labels(ticks: Vec<f64>, unit: &str) -> Vec<(f64, String)> {
+    ticks.into_iter().map(|tick| (tick, format!("{}{unit}", tick_label(tick)))).collect()
 }
 
 /// A tick's value without the float noise a fractional step leaves (3 × 0.1 is
 /// 0.30000000000000004): six places, then the trailing zeros dropped.
-fn tick_label(tick: f64) -> String {
+pub(crate) fn tick_label(tick: f64) -> String {
     let label = format!("{tick:.6}");
     label.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
@@ -154,7 +181,7 @@ pub(crate) fn Plot(chart: Memo<Option<Chart>>) -> impl IntoView {
             view! { <rect class="hover" x=format!("{x:.1}") y="0" width=format!("{width:.1}") height=HEIGHT></rect> }
         });
         let gridlines = chart.ticks.iter().fold(String::new(), |mut path, (tick, _)| {
-            let _ = write!(path, "M0,{:.2}H{WIDTH}", area::y(*tick, chart.top));
+            let _ = write!(path, "M0,{:.2}H{WIDTH}", area::y_in(*tick, chart.bottom, chart.top));
             path
         });
         let marks = chart
@@ -187,7 +214,7 @@ pub(crate) fn Plot(chart: Memo<Option<Chart>>) -> impl IntoView {
             chart
                 .ticks
                 .into_iter()
-                .map(|(tick, label)| view! { <span class="y-tick" style:top=format!("{:.2}%", area::y(tick, chart.top) / HEIGHT * 100.0)>{label}</span> })
+                .map(|(tick, label)| view! { <span class="y-tick" style:top=format!("{:.2}%", area::y_in(tick, chart.bottom, chart.top) / HEIGHT * 100.0)>{label}</span> })
                 .collect_view(),
         )
     };
@@ -308,6 +335,18 @@ mod tests {
         assert_eq!(labels(0.37), ["0%", "0.1%", "0.2%", "0.3%", "0.4%"]);
         assert_eq!(labels(0.18), ["0%", "0.05%", "0.1%", "0.15%", "0.2%"]);
         assert_eq!(labels(37.0), ["0%", "10%", "20%", "30%", "40%"]);
+    }
+
+    #[test]
+    fn a_percentage_that_rounds_to_zero_drops_its_sign() {
+        assert_eq!([percent(-0.004), percent(-0.006), percent(0.004)], ["0.00%", "-0.01%", "0.00%"]);
+    }
+
+    #[test]
+    fn a_signed_scale_labels_its_floor() {
+        let (bottom, top, ticks) = scale_between(-0.07, 3.9, "%");
+        assert_eq!((bottom, top), (-1.0, 4.0));
+        assert_eq!(ticks.into_iter().map(|(_, label)| label).collect::<Vec<_>>(), ["-1%", "0%", "1%", "2%", "3%", "4%"]);
     }
 
     #[test]
