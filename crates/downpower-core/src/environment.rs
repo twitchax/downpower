@@ -203,6 +203,11 @@ pub struct UnitSeries {
     /// stored before PRD-0010.
     #[serde(default)]
     pub full_power: Vec<FullPower>,
+    /// Full-power months whose generation EIA-923 puts below half the month's net capacity
+    /// energy or above half again, which no unit the NRC reads at full power makes: left out of
+    /// `full_power` and every winter, and counted.
+    #[serde(default)]
+    pub disagreements: Vec<u16>,
 }
 
 impl UnitSeries {
@@ -446,16 +451,19 @@ pub struct Coverage {
     pub excluded_months: usize,
     /// The fuel cycles those months belong to.
     pub excluded_cycles: usize,
+    /// Full-power unit-months whose generation disagrees with the NRC's reading.
+    pub disagreements: usize,
 }
 
-/// The full-power unit-months over the range's months, and the cycles excluded for want of a
-/// winter.
+/// The full-power unit-months over the range's months, the cycles excluded for want of a winter,
+/// and the months whose generation disagrees with the NRC.
 #[must_use]
 pub fn coverage(series: &Series, from: Option<NaiveDate>, to: Option<NaiveDate>) -> Coverage {
     let range = series.range(from, to);
     let mut coverage = Coverage::default();
     let mut cycles = BTreeSet::new();
     for (unit, row) in series.units.iter().enumerate() {
+        coverage.disagreements += row.disagreements.iter().filter(|month| range.contains(&usize::from(**month))).count();
         for month in row.full_power.iter().filter(|month| range.contains(&usize::from(month.month))) {
             if month.winter_kwh.is_some() {
                 coverage.months += 1;
@@ -509,6 +517,7 @@ mod tests {
                     capacity_kwh: vec![744_000, 744_000, 672_000],
                     lost: vec![loss(0, Cause::Heat, 1_000, 1_000), loss(1, Cause::Heat, 2_000, 0), loss(2, Cause::Condenser, 500, 500)],
                     full_power: Vec::new(),
+                    disagreements: Vec::new(),
                 },
                 UnitSeries {
                     docket: "05000528".to_owned(),
@@ -518,6 +527,7 @@ mod tests {
                     capacity_kwh: vec![744_000, 744_000],
                     lost: vec![loss(1, Cause::Weather, 3_000, 3_000)],
                     full_power: Vec::new(),
+                    disagreements: Vec::new(),
                 },
             ],
         }
@@ -626,6 +636,7 @@ mod tests {
         let mut series = series();
         series.units[0].full_power = vec![full(0, 0, 744, Some(744)), full(1, 0, 740, Some(744)), full(2, 1, 600, None)];
         series.units[1].full_power = vec![full(0, 3, 700, None), full(1, 3, 700, None)];
+        series.units[1].disagreements = vec![2];
 
         assert_eq!(
             coverage(&series, None, None),
@@ -633,6 +644,7 @@ mod tests {
                 months: 2,
                 excluded_months: 3,
                 excluded_cycles: 2,
+                disagreements: 1,
             }
         );
         assert_eq!(
@@ -641,6 +653,7 @@ mod tests {
                 months: 1,
                 excluded_months: 1,
                 excluded_cycles: 1,
+                disagreements: 0,
             }
         );
     }
@@ -664,6 +677,7 @@ mod tests {
                 capacity_kwh: Vec::new(),
                 lost: Vec::new(),
                 full_power: Vec::new(),
+                disagreements: Vec::new(),
             }],
             ..Series::default()
         };

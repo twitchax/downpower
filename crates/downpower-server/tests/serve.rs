@@ -245,6 +245,7 @@ fn e2e_shortfall_serve_serves_each_full_power_month_against_its_winter_with_its_
                 months: 6,
                 excluded_months: 0,
                 excluded_cycles: 0,
+                disagreements: 0,
             }
         );
     });

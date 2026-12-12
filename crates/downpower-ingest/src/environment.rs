@@ -56,6 +56,7 @@ impl Collector {
                     capacity_kwh: Vec::new(),
                     lost: Vec::new(),
                     full_power: Vec::new(),
+                    disagreements: Vec::new(),
                 })
             })
             .collect::<Res<Vec<_>>>()?;
@@ -96,15 +97,16 @@ impl Collector {
     /// `outages`.
     #[must_use]
     pub fn finish(mut self, outages: &[Outage], eia923: &Eia923) -> Series {
-        let full_power: Vec<Vec<FullPower>> = self
+        let full_power: Vec<(Vec<FullPower>, Vec<u16>)> = self
             .series
             .units
             .iter()
             .zip(&self.full_days)
-            .map(|(unit, full_days)| full_power(&self.series, &unit.docket, full_days, outages, eia923))
+            .map(|(unit, full_days)| full_power(&self.series, unit, full_days, outages, eia923))
             .collect();
-        for (unit, full_power) in self.series.units.iter_mut().zip(full_power) {
+        for (unit, (full_power, disagreements)) in self.series.units.iter_mut().zip(full_power) {
             unit.full_power = full_power;
+            unit.disagreements = disagreements;
         }
         self.series.units.retain(|unit| !unit.days.is_empty());
         self.series
@@ -112,25 +114,39 @@ impl Collector {
 }
 
 /// A unit's full-power months with generation: those whose every day is at full power, each
-/// with its cycle, counted in the unit's refueling outages before it, and its winter output.
-fn full_power(series: &Series, docket: &str, full_days: &BTreeMap<NaiveDate, u8>, outages: &[Outage], eia923: &Eia923) -> Vec<FullPower> {
-    let starts: Vec<NaiveDate> = outages.iter().filter(|outage| outage.docket == docket).map(|outage| outage.start).collect();
-    let months = full_days
-        .iter()
-        .filter(|(month, days)| **days == month.num_days_in_month())
-        .filter_map(|(month, _)| {
-            let eia = eia923.month(docket, *month)?;
-            Some(FullPower {
-                month: series.index(*month)?,
-                cycle: u16::try_from(starts.partition_point(|start| start < month)).ok()?,
-                net_kwh: eia.net_kwh?,
-                winter_kwh: None,
-                intake_f: eia.intake_f,
-                discharge_f: eia.discharge_f,
-            })
-        })
-        .collect();
-    with_winters(series, months)
+/// with its cycle, counted in the unit's refueling outages before it, and its winter output. A
+/// month whose generation disagrees with its capacity goes to the second list instead.
+fn full_power(series: &Series, unit: &UnitSeries, full_days: &BTreeMap<NaiveDate, u8>, outages: &[Outage], eia923: &Eia923) -> (Vec<FullPower>, Vec<u16>) {
+    let starts: Vec<NaiveDate> = outages.iter().filter(|outage| outage.docket == unit.docket).map(|outage| outage.start).collect();
+    let mut disagreements = Vec::new();
+    let mut months = Vec::new();
+    for (month, _) in full_days.iter().filter(|(month, days)| **days == month.num_days_in_month()) {
+        let Some(eia) = eia923.month(&unit.docket, *month) else { continue };
+        let (Some(index), Some(net_kwh)) = (series.index(*month), eia.net_kwh) else { continue };
+        let capacity_kwh = unit.capacity_kwh.get(usize::from(index)).copied().unwrap_or(0);
+        if !plausible(net_kwh, capacity_kwh) {
+            disagreements.push(index);
+            continue;
+        }
+        let Ok(cycle) = u16::try_from(starts.partition_point(|start| start < month)) else { continue };
+        months.push(FullPower {
+            month: index,
+            cycle,
+            net_kwh,
+            winter_kwh: None,
+            intake_f: eia.intake_f,
+            discharge_f: eia.discharge_f,
+        });
+    }
+    (with_winters(series, months), disagreements)
+}
+
+/// Whether a full-power month's generation is from half its net capacity energy to half again.
+/// EIA-923 sometimes books a unit's month to its twin or to nothing at all, and the summer
+/// shortfall never comes near half. A month without a capacity can't be checked, so it stands.
+fn plausible(net_kwh: i64, capacity_kwh: u64) -> bool {
+    let Ok(capacity_kwh) = i64::try_from(capacity_kwh) else { return false };
+    capacity_kwh == 0 || (capacity_kwh <= net_kwh * 2 && net_kwh * 2 <= capacity_kwh * 3)
 }
 
 /// `months` with each one's winter output: its hours at its cycle's winter rate, the mean output

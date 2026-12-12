@@ -7,7 +7,8 @@
 //!
 //! - Browns Ferry 3 runs at full power from December to March (one February day at 98% reads
 //!   "100% electrical capability"), loses a day to its condenser in April, refuels in May, and
-//!   misses a page in July. EIA-923 has it making 1,000 MW all winter and 990 in March.
+//!   misses a page in July. EIA-923 has it making 1,000 MW in January and February and 990 in
+//!   March, but nothing in December and half again its capacity in August.
 //! - Browns Ferry 2 runs at 100% but for a heat derate in July, and has no EIA-923 rows.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -114,7 +115,7 @@ fn site(month: u32, intake_avg_f: Option<f64>, discharge_avg_f: Option<f64>) -> 
 /// Browns Ferry 3's EIA-923 for 2009 and 2010.
 fn eia923(catalog: &Catalog, cooling: &Cooling) -> Eia923 {
     let mut december = [None; 12];
-    december[11] = Some(744_000.0);
+    december[11] = Some(0.0);
     let year_2010 = Year {
         generation: vec![generation([
             Some(744_000.0),
@@ -124,7 +125,7 @@ fn eia923(catalog: &Catalog, cooling: &Cooling) -> Eia923 {
             Some(-3_000.0),
             Some(700_000.0),
             Some(690_000.0),
-            Some(720_000.0),
+            Some(1_200_000.0),
             None,
             None,
             None,
@@ -184,8 +185,8 @@ fn uat_shortfall_series_counts_only_full_power_months_each_against_its_cycles_wi
     assert_eq!(
         unit(&series, BF3).full_power,
         [
-            // The winter: each month is its own cycle's rate, 1,000 MWh an hour.
-            full(0, 0, 744_000_000, Some(744_000_000), None, None),
+            // The winter: each month is its own cycle's rate, 1,000 MWh an hour. December is left
+            // out of it.
             full(1, 0, 744_000_000, Some(744_000_000), None, None),
             full(2, 0, 672_000_000, Some(672_000_000), None, None),
             // March falls 1% short of its winter. April lost a day to the condenser, and May
@@ -194,18 +195,21 @@ fn uat_shortfall_series_counts_only_full_power_months_each_against_its_cycles_wi
             // After the outage the cycle has no winter yet, so its months are excluded; July
             // missed a page.
             full(6, 1, 700_000_000, None, Some(80.0), None),
-            full(8, 1, 720_000_000, None, None, None),
         ]
     );
-    assert_eq!(unit(&series, BF3).full_power[3].shortfall_kwh(), Some(7_440_000));
+    // EIA and the NRC disagree: no full-power month makes less than half its net capacity, or
+    // more than half again.
+    assert_eq!(unit(&series, BF3).disagreements, [0, 8]);
+    assert_eq!(unit(&series, BF3).full_power[2].shortfall_kwh(), Some(7_440_000));
     // Full power all along but July, without EIA-923 rows: nothing to count.
     assert_eq!(unit(&series, BF2).full_power, []);
     assert_eq!(
         series::coverage(&series, None, None),
         Coverage {
-            months: 4,
-            excluded_months: 2,
+            months: 3,
+            excluded_months: 1,
             excluded_cycles: 1,
+            disagreements: 2,
         }
     );
 }
@@ -219,10 +223,11 @@ fn uat_shortfall_series_never_changes_reported_power_reduction() {
     let with = collect(&catalog, &cooling, &rows, &eia923(&catalog, &cooling));
     let mut without = collect(&catalog, &cooling, &rows, &Eia923::default());
 
-    assert!(without.units.iter().all(|unit| unit.full_power.is_empty()));
+    assert!(without.units.iter().all(|unit| unit.full_power.is_empty() && unit.disagreements.is_empty()));
     assert!(unit(&with, BF2).lost.iter().any(|loss| loss.attributed > 0), "the heat derate counts");
     for unit in &mut without.units {
         unit.full_power.clone_from(&self::unit(&with, &unit.docket).full_power);
+        unit.disagreements.clone_from(&self::unit(&with, &unit.docket).disagreements);
     }
     assert_eq!(with, without);
 }
