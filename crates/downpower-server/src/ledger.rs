@@ -33,6 +33,7 @@ use downpower_ingest::facilities::{self, EventUnit, Identity};
 use downpower_ingest::ffd::{self, Ffd};
 use downpower_ingest::ledger::{self, Catalog, Summary, UnitDay, Unknowns};
 use downpower_ingest::raw::RawStore;
+use downpower_ingest::shortfall::Eia923;
 use downpower_ingest::trends::Collector;
 use downpower_ingest::triggers::Triggers;
 use downpower_ingest::units::{Unit, Units};
@@ -434,7 +435,10 @@ async fn write(store: &Store, data_dir: &Path, unknowns: Unknowns, table: &str, 
         let triggers = Triggers::catalog()?;
         triggers.check(&set)?;
         let mut scrams = episodes::Collector::new(&set, &catalog.units, |event| triggers.tags(event));
-        let mut environment = environment::Collector::new(&catalog.units, &Cooling::catalog(&catalog.units)?)?;
+        let cooling = Cooling::catalog(&catalog.units)?;
+        // Before the rows stream, so the one workbook parsed at a time is gone by then.
+        let eia923 = Eia923::read(&raw, &catalog.units, &cooling)?;
+        let mut environment = environment::Collector::new(&catalog.units, &catalog.tags, &cooling)?;
         let mut sink = Sink {
             old: old_days,
             hashes: Hashes::default(),
@@ -455,12 +459,13 @@ async fn write(store: &Store, data_dir: &Path, unknowns: Unknowns, table: &str, 
         })?;
         chunker.finish().into_iter().try_for_each(|chunk| sink.take(chunk))?;
         let (hashes, replaced) = sink.finish()?;
+        let trends = trends.finish();
         let views = Views {
             layers: packers.finish()?,
-            trends: trends.finish(),
+            environment: environment.finish(&trends.outages, &eia923),
+            trends,
             ffd: fitness.finish(),
             scrams: scrams.finish(),
-            environment: environment.finish(),
         };
         anyhow::Ok((summary, set.archive, views, hashes, replaced, event_hashes, events_moved))
     });

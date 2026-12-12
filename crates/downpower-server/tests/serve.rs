@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use std::path::Path;
 
+use chrono::NaiveDate;
 use downpower_core::barcode::Barcode;
+use downpower_core::environment::{self, FullPower};
 use downpower_core::series::Monthly;
 use downpower_ingest::raw::{RawStore, Series};
 use downpower_server::tests::{block_on, fixture, put, raw_store};
@@ -197,6 +199,54 @@ fn e2e_environment_serve_renders_the_page_its_series_and_the_cause_filter() {
             assert!(page.contains(part), "{part}");
         }
         assert!(page.contains(r#"href="/environment""#), "the nav links it");
+    });
+}
+
+/// PRD-0010 uat-006: every day of January and July 2025 reads as the 2025-07-15 page, where
+/// Browns Ferry 3, Dresden 2 and Farley 1 are at 100%, and the 2024 EIA-923 fixture stands for 2025.
+#[test]
+fn e2e_shortfall_serve_serves_each_full_power_month_against_its_winter_with_its_temperatures() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = RawStore::open(tmp.path()).unwrap();
+    let page = fixture("status/2025-07-15.html");
+    let january: NaiveDate = "2025-01-01".parse().unwrap();
+    let july: NaiveDate = "2025-07-01".parse().unwrap();
+    for date in january.iter_days().take(31).chain(july.iter_days().take(31)) {
+        put(&store, Series::PowerStatus, &date.to_string(), Some(&page));
+    }
+    put(&store, Series::Eia923, "2025-01-01", Some(&fixture("eia923/f923_2024.zip")));
+    let (_server, base) = serve(tmp.path());
+
+    block_on(async move {
+        let client = reqwest::Client::new();
+        let series: environment::Series = serde_json::from_slice(&get_ok(&client, &format!("{base}/api/environment"), Duration::from_secs(60)).await).unwrap();
+        let unit = |docket: &str| series.units.iter().find(|unit| unit.docket == docket).unwrap();
+        let full = |month, net_kwh, winter_kwh, intake_f, discharge_f| FullPower {
+            month,
+            cycle: 0,
+            net_kwh,
+            winter_kwh: Some(winter_kwh),
+            intake_f,
+            discharge_f,
+        };
+        // Browns Ferry 3 by its cooling ID: July falls 22 GWh short of January.
+        assert_eq!(
+            unit("05000296").full_power,
+            [full(0, 899_000_000, 899_000_000, None, None), full(6, 877_000_000, 899_000_000, Some(87.0), Some(89.0))]
+        );
+        // Dresden 2 by its plant's `PLANT` row; Farley 1's is blank.
+        assert_eq!(unit("05000237").full_power[1], full(6, 700_000_000, 700_000_000, Some(75.0), Some(95.0)));
+        assert_eq!(unit("05000348").full_power[1], full(6, 600_000_000, 600_000_000, None, None));
+        // Units at full power without EIA-923 rows count nothing.
+        assert_eq!(unit("05000259").full_power, []);
+        assert_eq!(
+            environment::coverage(&series, None, None),
+            environment::Coverage {
+                months: 6,
+                excluded_months: 0,
+                excluded_cycles: 0,
+            }
+        );
     });
 }
 

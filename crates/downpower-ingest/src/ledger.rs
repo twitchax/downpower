@@ -33,8 +33,9 @@ use crate::{Res, Void};
 /// resolve through `catalog/xref.toml` (T-005). 7: an event with a blank Last Update Date parses.
 /// 8: builds record the internal scram check (T-007). 9: the check reads a citation inside any tag.
 /// 10: builds store the fleet trends (PRD-0006 T-003). 11: builds store the FFD series (PRD-0005
-/// T-006). 12: builds store the scram series (PRD-0007 T-005).
-pub const LEDGER_VERSION: u32 = 12;
+/// T-006). 12: builds store the scram series (PRD-0007 T-005). 13: the environment series carries
+/// the full-power shortfall (PRD-0010 T-004).
+pub const LEDGER_VERSION: u32 = 13;
 
 /// The committed tables a build reads, embedded in the binary.
 #[derive(Debug, Clone)]

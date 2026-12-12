@@ -1,7 +1,9 @@
 //! Environmental losses by cooling group (DESIGN.md Decision 51, PRD-0009): the series a rebuild
 //! collects for `/environment` (each unit's monthly exposure and its losses to the five counted
-//! causes, in both layers) and the pure functions the view draws from it.
+//! causes, in both layers, and its full-power months against EIA-923 for the shortfall, Decision
+//! 54) and the pure functions the view draws from it.
 
+use std::collections::BTreeSet;
 use std::ops::{AddAssign, Range};
 
 use anyhow::Context as _;
@@ -156,8 +158,36 @@ impl Loss {
     }
 }
 
+/// A unit's full-power month with EIA-923 generation (Decision 54): every day of it in the ledger
+/// at 100% or at full electrical output.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FullPower {
+    /// The month, as an index from [`Series::first`].
+    pub month: u16,
+    /// The unit's fuel cycle: how many of its refueling outages began before the month.
+    pub cycle: u16,
+    /// EIA-923's net generation, in kWh.
+    pub net_kwh: i64,
+    /// The month's hours at its cycle's winter rate, in kWh: `None` when no December, January or
+    /// February of the cycle is a full-power month with generation, which excludes the month.
+    pub winter_kwh: Option<i64>,
+    /// Schedule 8D's average intake and discharge temperatures over the unit's cooling systems, in
+    /// °F, from 2010.
+    pub intake_f: Option<f64>,
+    pub discharge_f: Option<f64>,
+}
+
+impl FullPower {
+    /// The output below the winter rate, in kWh: negative when the month beats its winter, `None`
+    /// when the month is excluded.
+    #[must_use]
+    pub fn shortfall_kwh(&self) -> Option<i64> {
+        self.winter_kwh.map(|winter| winter - self.net_kwh)
+    }
+}
+
 /// One unit's months.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UnitSeries {
     pub docket: String,
     pub name: String,
@@ -168,6 +198,11 @@ pub struct UnitSeries {
     pub capacity_kwh: Vec<u64>,
     /// Its losses to the counted causes, by month, then cause.
     pub lost: Vec<Loss>,
+    /// Its full-power months with generation, by month. Kept apart from `lost`, which is reported
+    /// power reduction and never includes the shortfall (Decisions 22 and 54). Absent from a build
+    /// stored before PRD-0010.
+    #[serde(default)]
+    pub full_power: Vec<FullPower>,
 }
 
 impl UnitSeries {
@@ -198,7 +233,7 @@ pub struct DayLoss {
 }
 
 /// A build's environment series, as `/api/environment` serves it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Series {
     /// The first day of the first month; `None` while empty.
     pub first: Option<NaiveDate>,
@@ -260,6 +295,12 @@ impl Series {
     #[must_use]
     pub fn range(&self, from: Option<NaiveDate>, to: Option<NaiveDate>) -> Range<usize> {
         month_range(self.first, self.count(), from, to)
+    }
+
+    /// The index of `date`'s month, `None` before the first.
+    #[must_use]
+    pub fn index(&self, date: NaiveDate) -> Option<u16> {
+        u16::try_from(months_between(self.first?, date)).ok()
     }
 
     /// The first day of the month at `index`.
@@ -396,6 +437,38 @@ pub fn units(series: &Series, layer: Layer, from: Option<NaiveDate>, to: Option<
         .collect()
 }
 
+/// What the shortfall counts over a range (Decision 54).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Coverage {
+    /// Full-power unit-months with generation and a winter rate.
+    pub months: usize,
+    /// Full-power unit-months with generation whose cycle has no winter rate.
+    pub excluded_months: usize,
+    /// The fuel cycles those months belong to.
+    pub excluded_cycles: usize,
+}
+
+/// The full-power unit-months over the range's months, and the cycles excluded for want of a
+/// winter.
+#[must_use]
+pub fn coverage(series: &Series, from: Option<NaiveDate>, to: Option<NaiveDate>) -> Coverage {
+    let range = series.range(from, to);
+    let mut coverage = Coverage::default();
+    let mut cycles = BTreeSet::new();
+    for (unit, row) in series.units.iter().enumerate() {
+        for month in row.full_power.iter().filter(|month| range.contains(&usize::from(month.month))) {
+            if month.winter_kwh.is_some() {
+                coverage.months += 1;
+            } else {
+                coverage.excluded_months += 1;
+                cycles.insert((unit, month.cycle));
+            }
+        }
+    }
+    coverage.excluded_cycles = cycles.len();
+    coverage
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -435,6 +508,7 @@ mod tests {
                     days: vec![31, 31, 28],
                     capacity_kwh: vec![744_000, 744_000, 672_000],
                     lost: vec![loss(0, Cause::Heat, 1_000, 1_000), loss(1, Cause::Heat, 2_000, 0), loss(2, Cause::Condenser, 500, 500)],
+                    full_power: Vec::new(),
                 },
                 UnitSeries {
                     docket: "05000528".to_owned(),
@@ -443,6 +517,7 @@ mod tests {
                     days: vec![31, 31],
                     capacity_kwh: vec![744_000, 744_000],
                     lost: vec![loss(1, Cause::Weather, 3_000, 3_000)],
+                    full_power: Vec::new(),
                 },
             ],
         }
@@ -528,6 +603,56 @@ mod tests {
         assert_eq!(all.iter().map(|row| row.unit_days).collect::<Vec<_>>(), [90, 62]);
     }
 
+    fn full(month: u16, cycle: u16, net_kwh: i64, winter_kwh: Option<i64>) -> FullPower {
+        FullPower {
+            month,
+            cycle,
+            net_kwh,
+            winter_kwh,
+            intake_f: None,
+            discharge_f: None,
+        }
+    }
+
+    #[test]
+    fn uat_shortfall_series_a_month_falls_short_of_its_winter_or_beats_it() {
+        assert_eq!(full(0, 0, 990, Some(1_000)).shortfall_kwh(), Some(10));
+        assert_eq!(full(0, 0, 1_010, Some(1_000)).shortfall_kwh(), Some(-10));
+        assert_eq!(full(0, 0, 990, None).shortfall_kwh(), None);
+    }
+
+    #[test]
+    fn uat_shortfall_series_coverage_counts_the_months_and_the_cycles_without_a_winter() {
+        let mut series = series();
+        series.units[0].full_power = vec![full(0, 0, 744, Some(744)), full(1, 0, 740, Some(744)), full(2, 1, 600, None)];
+        series.units[1].full_power = vec![full(0, 3, 700, None), full(1, 3, 700, None)];
+
+        assert_eq!(
+            coverage(&series, None, None),
+            Coverage {
+                months: 2,
+                excluded_months: 3,
+                excluded_cycles: 2,
+            }
+        );
+        assert_eq!(
+            coverage(&series, Some(day("2025-01-01")), Some(day("2025-01-31"))),
+            Coverage {
+                months: 1,
+                excluded_months: 1,
+                excluded_cycles: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn series_indexes_a_date_by_its_month() {
+        assert_eq!(series().index(day("2025-02-14")), Some(2));
+        assert_eq!(series().index(day("2024-12-01")), Some(0));
+        assert_eq!(series().index(day("2024-11-30")), None);
+        assert_eq!(Series::default().index(day("2025-02-14")), None);
+    }
+
     #[test]
     fn uat_environment_series_add_day_books_capacity_and_losses_by_month() {
         let mut series = Series {
@@ -538,6 +663,7 @@ mod tests {
                 days: Vec::new(),
                 capacity_kwh: Vec::new(),
                 lost: Vec::new(),
+                full_power: Vec::new(),
             }],
             ..Series::default()
         };

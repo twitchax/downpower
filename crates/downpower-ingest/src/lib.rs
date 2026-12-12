@@ -20,6 +20,7 @@ pub mod nrc;
 pub mod raw;
 pub mod scram_dataset;
 pub mod scrams;
+pub mod shortfall;
 pub mod status;
 pub mod tags;
 pub mod trends;

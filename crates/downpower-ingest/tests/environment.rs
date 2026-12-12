@@ -12,6 +12,7 @@ use downpower_ingest::cooling::Cooling as Catalog;
 use downpower_ingest::environment::Collector;
 use downpower_ingest::events::EventSet;
 use downpower_ingest::ledger::{Builder, Catalog as Ledger, UnitDay, Unknowns};
+use downpower_ingest::shortfall::Eia923;
 use downpower_ingest::status::{Detail, Row, StatusPage};
 
 fn day(text: &str) -> NaiveDate {
@@ -83,11 +84,11 @@ fn rows() -> Vec<Vec<UnitDay>> {
 
 fn collect(rows: &[Vec<UnitDay>]) -> Series {
     let ledger = Ledger::embedded().unwrap();
-    let mut collector = Collector::new(&ledger.units, &Catalog::catalog(&ledger.units).unwrap()).unwrap();
+    let mut collector = Collector::new(&ledger.units, &ledger.tags, &Catalog::catalog(&ledger.units).unwrap()).unwrap();
     for days in rows {
         collector.push(days).unwrap();
     }
-    collector.finish()
+    collector.finish(&[], &Eia923::default())
 }
 
 const fn loss(month: u16, cause: Cause, attributed: u64, observed: u64) -> Loss {
@@ -127,7 +128,7 @@ fn uat_environment_series_collect_fails_on_a_unit_outside_the_catalog() {
     let mut rows = rows();
     rows[1][0].docket = "05099999".to_owned();
     let ledger = Ledger::embedded().unwrap();
-    let mut collector = Collector::new(&ledger.units, &Catalog::catalog(&ledger.units).unwrap()).unwrap();
+    let mut collector = Collector::new(&ledger.units, &ledger.tags, &Catalog::catalog(&ledger.units).unwrap()).unwrap();
 
     collector.push(&rows[0]).unwrap();
     let error = collector.push(&rows[1]).unwrap_err();

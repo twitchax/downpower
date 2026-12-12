@@ -214,6 +214,11 @@ impl Tags {
         self.causes.iter().find(|cause| cause.name == name)
     }
 
+    /// Every fine cause.
+    pub fn causes(&self) -> impl Iterator<Item = &Cause> {
+        self.causes.iter()
+    }
+
     /// Whether a key or rule knows `tag` without the accepted-unknown list.
     #[must_use]
     pub fn matches(&self, tag: &str) -> bool {
