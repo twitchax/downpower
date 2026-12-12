@@ -526,12 +526,15 @@ Scoped with Aaron for PRD-0010, from a read of EIA-923's files for 2003, 2008 to
 
 ## Still open
 
-- **What the Power column measures.** Waiting on the NRC's reply (Decision 13). Its Data
-  Dictionary says only "Power Reactor Operating Capacity for that date (between 0 and 100
-  percent)". The evidence points to percent of rated *thermal* power: a 99% unit annotated "100%
-  ELECTRICAL CAPABILITY", and `Limited to … 1250 MWe` grid caps appearing below 100%. Decision 22
-  doesn't depend on the answer, but the "slope versus cliff" analysis does. PRD-0010's full-power
-  shortfall answers it from generation data (Decision 52).
+- **What the Power column measures: thermal, by the generation data; the NRC hasn't confirmed.**
+  Its Data Dictionary says only "Power Reactor Operating Capacity for that date (between 0 and 100
+  percent)", and the NRC hasn't replied (Decision 13). PRD-0010's full-power shortfall (Decision
+  54) answers it from EIA-923: a unit at 100% every day of July makes 1.7% (sea) to 4.0% (helper
+  towers) less per hour than in its own fuel cycle's winter, from 2003 to 2026. At 100% of rated
+  electrical capability the two would match, so 100% is rated *thermal* power, and the earlier
+  evidence agrees: a 99% unit annotated "100% ELECTRICAL CAPABILITY", and `Limited to … 1250 MWe`
+  grid caps appearing below 100%. Decision 22 doesn't depend on the answer; the "slope versus
+  cliff" analysis can now take the column as thermal. It leaves this list when the NRC confirms.
 - **A causal FFD analysis** (the staggered difference-in-differences estimator of Decision 4).
   PRD-0005's overlay is descriptive (Decision 38). Whether the data can support more waits on
   what that view shows.

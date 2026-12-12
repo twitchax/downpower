@@ -61,6 +61,18 @@ A fetching run SHALL fetch the NRC's scram dataset, checked as `raw-store` descr
 - **THEN** the run records one error naming the scram dataset
 - **AND** it has fetched `NUC_STATUS` and still makes a build current
 
+### Requirement: EIA-923 a run fetches
+A fetching run SHALL fetch EIA-923's previous and then current year, each checked as `raw-store` describes, after the scram dataset, when no EIA-923 record is stored or the newest was fetched 7 or more days ago, through a fetcher of its own against eia.gov at the NRC pace. (PRD-0010 T-002)
+
+#### Scenario: Once a week
+- **WHEN** a run fetches from a site that has archived the previous year
+- **THEN** it requests `xls/f923_<previous>.zip`, `archive/xls/f923_<previous>.zip` and `xls/f923_<current>.zip`, counting 2 stored and 1 missing
+- **AND** the same day's next run requests no EIA-923
+
+#### Scenario: A week on, nothing new
+- **WHEN** both years were stored 7 days before and EIA serves the same bytes
+- **THEN** the run counts 2 unchanged and 1 missing, and every EIA-923 record names the one blob
+
 ### Requirement: A failed fetch still refreshes
 A fetch error SHALL end the run's fetching, land in the run's `errors`, and leave the run to refresh the ledger from what the store holds. A refresh error SHALL land in `errors` too, and neither SHALL stop the loop. (PRD-0002 T-011)
 
@@ -82,8 +94,13 @@ After fetching, each run SHALL refresh the ledger as `ledger` describes, so it r
 - **AND** the build's `unknown_tags` counts `zorbulating the flux capacitor` once per use
 
 ### Requirement: Run records
-Each run SHALL be recorded with its start and finish times; the status and Event Notification fetch counts (`stored`, `unchanged`, `missing`, `skipped`), null when the run didn't fetch; the last day of a `NUC_STATUS` and of a scram dataset it fetched; the build table it rebuilt or updated, null when the ledger was current; and its errors. (PRD-0002 T-011 T-015 T-019, PRD-0003 T-008)
+Each run SHALL be recorded with its start and finish times; the status and Event Notification fetch counts (`stored`, `unchanged`, `missing`, `skipped`), null when the run didn't fetch; the last day of a `NUC_STATUS` and of a scram dataset it fetched; its EIA-923 fetch counts as `eia923`, null when it didn't fetch EIA-923; the build table it rebuilt or updated, null when the ledger was current; and its errors. (PRD-0002 T-011 T-015 T-019, PRD-0003 T-008, PRD-0010 T-002)
 
 #### Scenario: A recorded run
 - **WHEN** a fetching run that rebuilt is recorded
 - **THEN** the newest runs read back as exactly that run, naming the current build's table
+
+#### Scenario: The EIA-923 counts
+- **WHEN** a run stores two EIA-923 years after one 404, and the same day's next run fetches none
+- **THEN** the first records `eia923` with 2 `stored` and 1 `missing`, which `/status` reads back
+- **AND** the second records `eia923` as null

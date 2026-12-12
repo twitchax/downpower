@@ -289,8 +289,13 @@ When the build holds an event archive, `/status` SHALL show its pages, those rea
 - **THEN** the panel says so and names 2020-10-22
 
 ### Requirement: Status page runs
-`/status` SHALL list the runs `api` returns, each marked passed or failed, with its start time, its status-page and event-report counts (`stored`, `unchanged`, `missing`, `settled`) or `not fetched`, the last `NUC_STATUS` day and the scram dataset's last day when it fetched them, whether it rebuilt or left the ledger unchanged, and its errors. (PRD-0002 T-015 T-019, PRD-0003 T-008)
+`/status` SHALL list the runs `api` returns, each marked passed or failed, with its start time, its status-page and event-report counts (`stored`, `unchanged`, `missing`, `settled`) or `not fetched`, the last `NUC_STATUS` day and the scram dataset's last day when it fetched them, its EIA-923 counts when it fetched EIA-923, whether it rebuilt or left the ledger unchanged, and its errors. (PRD-0002 T-015 T-019, PRD-0003 T-008, PRD-0010 T-002)
 
 #### Scenario: A run recorded before unchanged counts existed
 - **WHEN** a run's status counts lack `unchanged`
 - **THEN** it reads `status pages: 1 stored, 0 unchanged, 0 missing, 61 settled`
+
+#### Scenario: A weekly EIA-923 fetch
+- **WHEN** a run stored two EIA-923 years after one 404
+- **THEN** its line adds `EIA-923: 2 stored, 0 unchanged, 1 missing, 0 settled`
+- **AND** a run without EIA-923 counts adds nothing for it

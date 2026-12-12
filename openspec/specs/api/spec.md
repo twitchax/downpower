@@ -160,11 +160,19 @@ Responses SHALL be gzip-compressed when the request accepts gzip. (PRD-0002 T-01
 - **THEN** it serializes with `"kind":"manual","system":"not_named","circumstance":"none"`
 
 ### Requirement: The environment series route
-`/api/environment` SHALL answer JSON `{first, last, units}`: the build's first month and last day, and each catalog unit with rows, by docket, with its `docket`, `name`, `cooling` (`group`, `types`, `water_type`, `water_body`), in-service `days` and `capacity_kwh` per month from `first`, and `lost`, each month's loss to a counted cause as `{month, cause, attributed, observed}` in kWh, as `environment` describes. (PRD-0009 T-002)
+`/api/environment` SHALL answer JSON `{first, last, units}`: the build's first month and last day, and each catalog unit with rows, by docket, with its `docket`, `name`, `cooling` (`group`, `types`, `water_type`, `water_body`), in-service `days` and `capacity_kwh` per month from `first`, `lost`, each month's loss to a counted cause as `{month, cause, attributed, observed}` in kWh, and the shortfall's months below, as `environment` describes. (PRD-0009 T-002, PRD-0010 T-004)
 
 #### Scenario: Over the fixture build
 - **WHEN** `/api/environment` is fetched after a rebuild of the fixture raw store
 - **THEN** its `last` matches the build summary's, its units' days sum to the build's days, and every unit has a water body
+
+### Requirement: The shortfall's months
+Each unit in `/api/environment` SHALL carry `full_power`, its full-power months by month as `{month, cycle, net_kwh, winter_kwh, intake_f, discharge_f}` (`month` an index from `first`, energy in kWh, temperatures in °F, `winter_kwh` null without a winter and a temperature null where Schedule 8D gives none), and `disagreements`, the indices of the months left out, as `environment` describes. (PRD-0010 T-004)
+
+#### Scenario: January and July 2025
+- **WHEN** every day of January and July 2025 reads as the 2025-07-15 fixture page, and the 2024 EIA-923 fixture is stored as 2025
+- **THEN** Browns Ferry 3's `full_power` holds month 0 at 899,000,000 kWh against a `winter_kwh` of 899,000,000, and month 6 at 877,000,000 with 87.0 °F intake and 89.0 °F discharge, both in cycle 0
+- **AND** Dresden 2's month 6 reads 75.0 °F and 95.0 °F, Farley 1's null, and Browns Ferry 1, which EIA-923 doesn't name, holds no month
 
 ### Requirement: The event list
 `/api/events` SHALL answer JSON `{total, page, pages, rows}`: page `page`, 50 to a page, of the serving build's events the query selects (dates, category groups, state, a name, a unit's docket, a 10 CFR prefix, emergency class, scram, and words all found in the title, text or names), newest first by date then number, each row with its number, date, group, place, state, units, title, 10 CFR codes and scram and retraction flags. (PRD-0004 T-002 T-003)

@@ -45,6 +45,17 @@ Every subcommand SHALL use `DOWNPOWER_DATA_DIR` as its data dir, `./data` when i
 - **WHEN** `downpower fetch --series nuc-status` or `--series scram-dataset` is parsed
 - **THEN** it names no NRC report to page through
 
+### Requirement: fetch EIA-923
+`downpower fetch --series eia923` SHALL fetch EIA-923's zip for each year from `--from`'s through `--to`'s, never before 2003, starting requests `--interval-secs` apart and checking each stored year as `raw-store` describes, so a year EIA reissued is fetched again by hand. (PRD-0010 T-001)
+
+#### Scenario: The default dates
+- **WHEN** `downpower fetch --series eia923 --to 2026-12-11` is parsed
+- **THEN** it covers 2003 through 2026, since the default `--from` is in 1999
+
+#### Scenario: Part of two years
+- **WHEN** the dates run from 2010-06-01 to 2011-01-01
+- **THEN** it fetches 2010 and 2011
+
 ### Requirement: The interval floor
 `--interval-secs` below 5 SHALL be rejected, for `fetch` and `backfill` alike. (PRD-0002 T-002 T-010)
 
@@ -53,11 +64,11 @@ Every subcommand SHALL use `DOWNPOWER_DATA_DIR` as its data dir, `./data` when i
 - **THEN** both are rejected, and `--interval-secs 60` is accepted
 
 ### Requirement: backfill
-`downpower backfill` SHALL fetch every status page and then every Event Notification page from 1999-01-01 through today, then a fresh `NUC_STATUS` and scram dataset, then rebuild as `downpower rebuild` does, failing on the first step that fails. Each fetch skips what earlier runs settled, so a rerun costs only the unsettled pages. (PRD-0002 T-010, PRD-0003 T-008)
+`downpower backfill` SHALL fetch every status page and then every Event Notification page from 1999-01-01 through today, then a fresh `NUC_STATUS` and scram dataset, then EIA-923 from 2003 through this year, then rebuild as `downpower rebuild` does, failing on the first step that fails. Each page fetch skips what earlier runs settled, so a rerun costs only the unsettled pages and the single files. (PRD-0002 T-010, PRD-0003 T-008, PRD-0010 T-001)
 
 #### Scenario: A rerun after an interruption
 - **WHEN** `downpower backfill` runs again after stopping part way
-- **THEN** it requests only the pages no earlier run settled, then refetches `NUC_STATUS` and rebuilds
+- **THEN** it requests only the pages no earlier run settled, then refetches `NUC_STATUS`, the scram dataset and each EIA-923 year, and rebuilds
 
 ### Requirement: rebuild
 `downpower rebuild` SHALL build the ledger from the raw store into a fresh build under the fail policy `ledger` describes, exiting non-zero and naming the first unknown unit name or tag, and SHALL fail while another process, such as `serve`, holds the database. (PRD-0002 T-010)
@@ -159,7 +170,7 @@ Every subcommand SHALL use `DOWNPOWER_DATA_DIR` as its data dir, `./data` when i
 - **THEN** its 2003 row takes the 2004 rating, with `eia860_year` 2004
 
 ### Requirement: xtask cooling
-`cargo xtask cooling <dir>` SHALL rewrite `catalog/cooling.csv` from the EIA-860 zips in `<dir>` (`eia8602025.zip`, `eia8602020.zip`, `eia8602016.zip`, `eia8602012.zip`), following each unit's generator to its stand-in boiler and the boiler to its cooling IDs, from the newest file that links it, and keeping a row's water type, water body and note. It SHALL print the rows needing a water body and each kept water type EIA's differs from, and fail when no file links a unit. (PRD-0009 T-001)
+`cargo xtask cooling <dir>` SHALL rewrite `catalog/cooling.csv` from the EIA-860 zips in `<dir>` (`eia8602025.zip`, `eia8602020.zip`, `eia8602016.zip`, `eia8602012.zip`), taking each unit's cooling IDs through its stand-in boiler, from the newest file that links it, keeping a row's water type, water body, note and EIA-923 ID. It SHALL print the rows needing a water body and each kept water type EIA's differs from, and fail when no file links a unit. (PRD-0009 T-001, PRD-0010 T-003)
 
 #### Scenario: A unit only the 2012 file links
 - **WHEN** the 2025 file links Browns Ferry 1 and Robinson 2 and only the 2012 file links Kewaunee
@@ -168,6 +179,18 @@ Every subcommand SHALL use `DOWNPOWER_DATA_DIR` as its data dir, `./data` when i
 #### Scenario: A re-run
 - **WHEN** Kewaunee's reviewed row keeps `SA` and its water body, and EIA says `FR`
 - **THEN** the row keeps both, and the command prints `Kewaunee: EIA's water type is FR; the row keeps SA`
+
+#### Scenario: A reviewed EIA-923 ID
+- **WHEN** Browns Ferry 1's reviewed row carries an `eia923_cooling_id`
+- **THEN** the rewritten row keeps it
+
+### Requirement: xtask schedule-8d
+`cargo xtask schedule-8d` SHALL join each catalog unit with positive net generation in a stored year with monthly Schedule 8D to that year's rows, as `environment` describes, and print per year the count of each kind of join, each unit joining nothing with its cooling IDs and the systems its plant files, and the units whose joined rows leave every intake average blank; then the stored years without monthly Schedule 8D. (PRD-0010 T-003)
+
+#### Scenario: Four units in one year
+- **WHEN** Browns Ferry 1 joins its `SITE` row, Palo Verde 1 a blank `PLANT` row, Seabrook 1 (`001`, not reviewed) meets only its plant's `1`, and Crystal River 3 generated nothing
+- **THEN** it counts one join by cooling ID, one by the plant row and one joining nothing
+- **AND** prints `Seabrook 1: cooling IDs 001; the plant files 1` and Palo Verde 1 as without intake temperatures, leaving Crystal River 3 out
 
 ### Requirement: xtask crosscheck
 `cargo xtask crosscheck <dir>` SHALL compare the stored 1999 to 2016 status pages with the CSVs in `<dir>`, the `Data` directory of a clone of `mike-welch/NRC_Power_Reactor_Status_Reports`, matching units by docket with the old reading-room names included, and print power and reason agreement by year. It SHALL fail when `<dir>` holds no CSV rows. (PRD-0002 T-012)

@@ -34,11 +34,15 @@ The test suite SHALL fail, naming the finding, when its `view` isn't `/`, `/tren
 - **THEN** the check fails with the query it reads back as, `?families=grid,forced`
 
 ### Requirement: Figure ids
-Every chart figure SHALL carry a stable id, unique on its view and in kebab case, as its HTML `id`: `/` has `barcode` and `lost`; `/trends` has `loss-by-year`, `loss-by-month`, `outage-length` and `scram-rate`; `/scrams` has `trigger-rate`, `trigger-loss` and `tied-rate`; `/environment` has `loss-by-month` and `loss-by-year`; `/ffd` has `ffd-count`, `ffd-rate` and `legal-share`. (PRD-0008 T-002, PRD-0009 T-004)
+Every chart figure SHALL carry a stable id, unique on its view and in kebab case, as its HTML `id`: `/` has `barcode` and `lost`; `/trends` has `loss-by-year`, `loss-by-month`, `outage-length` and `scram-rate`; `/scrams` has `trigger-rate`, `trigger-loss` and `tied-rate`; `/environment` has `loss-by-month`, `loss-by-year`, `shortfall-by-month` and `shortfall-by-intake`; `/ffd` has `ffd-count`, `ffd-rate` and `legal-share`. (PRD-0008 T-002, PRD-0009 T-004, PRD-0010 T-005)
 
 #### Scenario: A link to a figure
 - **WHEN** a reader opens `/scrams#trigger-loss`
 - **THEN** the page holds a figure with `id="trigger-loss"`, the energy chart
+
+#### Scenario: The shortfall's figures
+- **WHEN** `/environment`'s figures are listed
+- **THEN** they are `loss-by-month`, `loss-by-year`, `shortfall-by-month` and `shortfall-by-intake`, in that order
 
 ### Requirement: The findings index
 `/findings` SHALL list every finding newest first, each with its title linking its page, its summary, and `NNNN · written YYYY-MM-DD · on {view}`, and SHALL say `No findings yet.` when there are none. (PRD-0008 T-003)
