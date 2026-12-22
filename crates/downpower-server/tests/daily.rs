@@ -204,6 +204,31 @@ fn uat_eia923_fetch_a_daily_run_fetches_the_current_and_previous_years_then_wait
 }
 
 #[test]
+fn eia923_fetch_a_run_whose_second_year_fails_still_records_the_first() {
+    block_on(async {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = db::open(tmp.path()).await.unwrap();
+        let today = Utc::now().date_naive();
+        let site = eia923_site(today.year());
+        let current = format!("/electricity/data/eia923/xls/f923_{}.zip", today.year());
+        let (base, _) = serve(move |path| if path == current { "not a zip".into_response() } else { site(path) }).await;
+
+        let run = daily::run_once(&store, tmp.path(), Some(&sources(&base)), today).await;
+
+        assert!(run.errors.first().is_some_and(|error| error.contains(&format!("f923_{}", today.year()))), "{:?}", run.errors);
+        assert_eq!(
+            run.eia923,
+            Some(Summary {
+                stored: 1,
+                missing: 1,
+                ..Summary::default()
+            }),
+            "the previous year landed before the current one failed"
+        );
+    });
+}
+
+#[test]
 fn uat_eia923_fetch_a_daily_run_a_week_on_records_unchanged_years_against_their_blob() {
     block_on(async {
         let tmp = tempfile::tempdir().unwrap();

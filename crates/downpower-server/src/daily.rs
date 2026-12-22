@@ -169,11 +169,12 @@ async fn fetch(data_dir: &Path, sources: &Sources, today: NaiveDate, run: &mut R
     if newest_eia923.is_none_or(|fetched_at| Utc::now() - fetched_at >= EIA923_AGE) {
         let mut fetcher = Fetcher::new(sources.eia923.clone(), raw.clone())?;
         let units = Units::catalog()?;
-        let mut summary = Summary::default();
+        // Each year lands in the record as it's stored, so a second year that fails leaves the
+        // first on record.
         for year in [today.year() - 1, today.year()] {
-            summary += fetch_eia923(&mut fetcher, &raw, &units, year, today.year()).await?;
+            let year_summary = fetch_eia923(&mut fetcher, &raw, &units, year, today.year()).await?;
+            *run.eia923.get_or_insert_default() += year_summary;
         }
-        run.eia923 = Some(summary);
     }
     Ok(())
 }

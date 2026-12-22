@@ -104,3 +104,8 @@ Each run SHALL be recorded with its start and finish times; the status and Event
 - **WHEN** a run stores two EIA-923 years after one 404, and the same day's next run fetches none
 - **THEN** the first records `eia923` with 2 `stored` and 1 `missing`, which `/status` reads back
 - **AND** the second records `eia923` as null
+
+#### Scenario: The current year fails after the previous one lands
+- **WHEN** a run stores the previous EIA-923 year and the current year's request fails
+- **THEN** the run records `eia923` with the previous year's counts, 1 `stored` and 1 `missing`
+- **AND** the failure lands in `errors`
