@@ -333,3 +333,42 @@ fn uat_shortfall_series_eia923_reads_each_stored_year() {
         }
     );
 }
+
+/// Stores `bytes` as EIA-923's 2024 zip.
+fn store_2024(raw: &RawStore, bytes: &[u8]) {
+    raw.append(&Record {
+        source: Source::Eia,
+        series: Raw::Eia923,
+        date: eia923::date(2024).unwrap(),
+        url: String::new(),
+        status: 200,
+        captured_at: Utc::now(),
+        fetched_at: Utc::now(),
+        sha256: Some(raw.put(bytes).unwrap()),
+        len: Some(bytes.len() as u64),
+    })
+    .unwrap();
+}
+
+#[test]
+fn eia923_a_year_parses_once_per_zip_for_the_life_of_the_process() {
+    let catalog = Catalog::embedded().unwrap();
+    let cooling = Cooling::catalog(&catalog.units).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let raw = RawStore::open(tmp.path()).unwrap();
+    store_2024(&raw, &std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/eia923/f923_2024.zip")).unwrap());
+    let first = Eia923::read(&raw, &catalog.units, &cooling).unwrap();
+    std::fs::remove_dir_all(tmp.path().join("raw/blobs")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("raw/blobs")).unwrap();
+
+    let again = Eia923::read(&raw, &catalog.units, &cooling).unwrap();
+
+    assert_eq!(
+        again.month(BF3, day("2024-01-01")),
+        first.month(BF3, day("2024-01-01")),
+        "the zip is gone, so the year came from its parse"
+    );
+    assert_eq!(again.month(BF3, day("2024-01-01")).unwrap().net_kwh, Some(899_000_000));
+    store_2024(&raw, b"not a zip");
+    assert!(Eia923::read(&raw, &catalog.units, &cooling).is_err(), "a year EIA re-issues parses again");
+}

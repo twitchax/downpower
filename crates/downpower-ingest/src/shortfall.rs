@@ -3,15 +3,22 @@
 //! the newest stored copy of each year's zip.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use anyhow::Context as _;
 use chrono::NaiveDate;
 
 use crate::cooling::Cooling;
 use crate::eia923::{self, Year};
-use crate::raw::RawStore;
+use crate::raw::{Hash, RawStore};
 use crate::units::{EiaGenerator, Units};
 use crate::{Res, Void};
+
+/// Each stored year's parse, by its zip's hash, for the life of the process. Re-parsing all 24
+/// years' workbooks took an update on Fly from about 25 s to 343 s (PRD-0010.log.md, T-006), and a
+/// parse depends on nothing but the bytes and this binary: a re-issued year has a new hash, and a
+/// deploy that changes the parser starts a new process with this empty.
+static PARSED: LazyLock<Mutex<HashMap<Hash, Arc<Year>>>> = LazyLock::new(Mutex::default);
 
 /// One unit's month of EIA-923.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -32,18 +39,28 @@ pub struct Eia923 {
 }
 
 impl Eia923 {
-    /// Parses the newest stored copy of each year ([`eia923::stored`]), one at a time, so only one
-    /// workbook is in memory.
+    /// Takes the newest stored copy of each year ([`eia923::stored`]). A zip this process hasn't
+    /// parsed yet is parsed one at a time, so only one workbook is in memory; one it has comes
+    /// from [`PARSED`].
     ///
     /// # Errors
     ///
     /// When the store can't be read, or a year's zip doesn't parse.
     pub fn read(raw: &RawStore, units: &Units, cooling: &Cooling) -> Res<Self> {
+        let stored = eia923::stored(raw)?;
+        let mut parsed = PARSED.lock().map_err(|_| anyhow::anyhow!("a parse of EIA-923 panicked"))?;
+        parsed.retain(|hash, _| stored.values().any(|current| current == hash));
         let mut eia923 = Self::default();
-        for (year, hash) in eia923::stored(raw)? {
-            let zip = raw.get(&hash).with_context(|| format!("reading EIA-923 {year}"))?;
-            let parsed = eia923::parse(&zip).with_context(|| format!("parsing EIA-923 {year}"))?;
-            eia923.add(year, &parsed, units, cooling)?;
+        for (year, hash) in stored {
+            let held = if let Some(held) = parsed.get(&hash) {
+                Arc::clone(held)
+            } else {
+                let zip = raw.get(&hash).with_context(|| format!("reading EIA-923 {year}"))?;
+                let fresh = Arc::new(eia923::parse(&zip).with_context(|| format!("parsing EIA-923 {year}"))?);
+                parsed.insert(hash, Arc::clone(&fresh));
+                fresh
+            };
+            eia923.add(year, &held, units, cooling)?;
         }
         Ok(eia923)
     }

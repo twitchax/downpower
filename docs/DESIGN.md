@@ -580,6 +580,13 @@ Scoped with Aaron for PRD-0010, from a read of EIA-923's files for 2003, 2008 to
   building a DOM for whole pages), and the daily in-place update takes 13 s. Peak RSS is 235 to
   360 MB. A full rebuild happens only when a deploy changes the parser or the catalog, and the old
   build serves until it lands.
+- **Gotcha: a second process beside the server doesn't fit 1 GB.** After a rebuild the server holds
+  about 576 MB, and on 2026-12-22 a `downpower fetch --series eia923` over `fly ssh`, parsing each
+  zip to check it, got the server OOM-killed at 2009. The 2009–2024 backfill ran at 2 GB
+  (`fly machine update --vm-memory 2048`), and the next deploy took fly.toml's 1 GB back.
+- **EIA-923's parses are cached by zip hash for the life of the process.** Re-parsing 24 years'
+  workbooks took an update from about 25 s to 343 s on Fly, so the first update after a start
+  parses them and later ones parse only a re-issued year (PRD-0010.log.md, T-006).
 - **Outward steps, each needing Aaron's go-ahead:**
   - `gh repo create`, approved 2026-11-12. The auto-mode classifier refuses it even after approval,
     so Aaron runs it himself.
