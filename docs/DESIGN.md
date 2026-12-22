@@ -511,6 +511,10 @@ Scoped with Aaron for PRD-0010, from a read of EIA-923's files for 2003, 2008 to
       full-power December, January and February months of the same fuel cycle. Cycles run between
       refueling outages, so an uprate never straddles a baseline. A cycle with no full-power winter
       month is excluded, and the page counts the exclusions.
+    - A full-power month whose EIA generation is under half, or over one and a half times, the
+      unit's capacity energy (net capacity × hours) is a disagreement between the two sources: it is
+      excluded, counted, and left out of every winter rate, since one bad December would skew a
+      whole cycle (D.C. Cook 2 files 0 GWh for a full-power December 2015).
     - It is shown as a share of winter output and in GWh, and it never adds to reported power
       reduction (Decision 22).
 55. **Schedule 8D's monthly cooling-water temperatures, from 2010.** Intake and discharge, average
@@ -521,8 +525,10 @@ Scoped with Aaron for PRD-0010, from a read of EIA-923's files for 2003, 2008 to
     prints, per year, the units that join nothing and those whose systems leave the temperatures
     blank.
 56. **`/environment` gains the shortfall:** by month of the year, one line per cooling group; against
-    intake temperature, one dot per unit-month from 2010; and a column in the unit table. The range
-    applies to both figures; the layer and the cause filter don't.
+    intake temperature, one dot per unit-month from 2010, in a panel per cooling group on shared axes
+    (five groups overrun a scatter's three-category limit, and the dots past the y axis sit on its
+    edge as squares, counted); and two columns in the unit table, GWh and the share of winter
+    output. The range applies to both figures; the layer and the cause filter don't.
 
 ## Still open
 
