@@ -70,7 +70,7 @@ A finding's page SHALL carry, in the server's HTML, the title `{title} · downpo
 - **THEN** the HTML's `og:title` is the finding's title and `og:description` its summary
 
 ### Requirement: Each view's findings
-`/`, `/trends`, `/scrams` and `/ffd` SHALL each end their intro with `Findings: ` and a link to every finding drawn on them, by number, and show no such line when there are none. (PRD-0008 T-003)
+`/`, `/trends`, `/scrams`, `/environment` and `/ffd` SHALL each end their intro with `Findings: ` and a link to every finding drawn on them, by number, and show no such line when there are none. (PRD-0008 T-003, PRD-0009 T-005)
 
 #### Scenario: Two on one view
 - **WHEN** findings 0002 and 0003 are both on `/scrams`
